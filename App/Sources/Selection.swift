@@ -28,6 +28,25 @@ struct Selection {
     mutating func clear() { items = [:] }
 }
 
+/// Ordner direkt in "Library", die macOS selbst braucht (klein geschrieben).
+/// Alles andere dort stammt von Programmen und ist auswählbar.
+private let systemLibrary: Set<String> = [
+    "accessibility", "accounts", "appleaccount", "applemediaservices", "application", "application scripts", "assistant",
+    "assistants", "audio", "autosave information", "biome", "calendars", "callservices", "cloudstorage", "colorpickers",
+    "colors", "colorsync", "compositions", "contacts", "containermanager", "cookies", "corefollowup", "coredata",
+    "daemon containers", "dataaccess", "datadeliveryservices", "des", "donotdisturb", "duetexpertcenter", "extensions",
+    "favorites", "filters", "finance", "financebackup", "fontcollections", "fonts", "frontboard", "gamekit",
+    "group containers", "groupcontainersalias", "health", "homeenergyd", "homekit", "httpstorages", "icloud",
+    "identityservices", "input methods", "intelligenceplatform", "intents", "internet plug-ins", "itunes", "keyboard",
+    "keyboard layouts", "keyboardservices", "keychains", "languagemodeling", "launchagents", "launchdaemons",
+    "lockdownmode", "mail", "maps", "mediaanalysis", "messages", "metadata", "mobile documents", "mobiledevice", "news",
+    "notes", "passes", "pdf services", "personalizationportrait", "photos", "ppm", "preferencepanes", "preferences",
+    "printers", "privatecloudcompute", "quicklook", "receipts", "reminders", "responsekit", "safari",
+    "safarisafebrowsing", "safarisandboxbroker", "saved application state", "screen savers", "screenrecordings",
+    "scripting additions", "scripts", "security", "services", "sharing", "shortcuts", "sounds", "speech", "spelling",
+    "spotlight", "staging", "statuskit", "studentd", "suggestions", "syncedpreferences", "syncservices", "translation",
+    "trial", "unifiedassetframework", "voicememos", "voices", "wallet", "weather", "webkit", "widgets", "workflows"]
+
 /// Grund, warum ein frei gewählter Ordner gesperrt ist, sonst nil.
 /// Erlaubt sind nur eigene Dateien, Apps und externe Laufwerke.
 func protectionReason(_ path: String, home: String) -> String? {
@@ -52,7 +71,12 @@ func protectionReason(_ path: String, home: String) -> String? {
 
     if first == "Library" {
         let open: Set<String> = ["Application Support", "Caches", "Logs", "Developer", "Containers", "pnpm"]
-        if !open.contains(parts[1]) { return "Wichtige Daten von macOS." }
+        if !open.contains(parts[1]) {
+            let name = parts[1].lowercased()
+            let system = systemLibrary.contains(name) || Rules.systemData.contains(name)
+                || name.hasPrefix(".") || name.hasPrefix("com.apple.")
+            return system ? "Wichtige Daten von macOS." : nil
+        }
         if parts.count == 2 { return "Öffnen und darin auswählen." }
         if parts[2].lowercased().hasPrefix("com.apple.") || Rules.systemData.contains(parts[2].lowercased()) {
             return "Wichtige Daten von macOS."

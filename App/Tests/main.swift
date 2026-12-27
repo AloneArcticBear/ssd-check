@@ -68,9 +68,11 @@ let locked = ["/", "/System/x", "/Library/x/y", "/usr/local/x", "/private/var/x"
               "/Applications/A.app/Contents", "/Volumes/Platte", home, home + "/Documents", home + "/Library",
               home + "/Library/Caches", home + "/Library/Keychains/x", home + "/Library/Mobile Documents/x",
               home + "/Library/Preferences/x", home + "/Library/Application Support/AddressBook",
-              home + "/Library/Containers/com.apple.mail/Data", home + "/.ssh/id", home + "/.Trash/x"]
+              home + "/Library/Containers/com.apple.mail/Data", home + "/.ssh/id", home + "/.Trash/x",
+              home + "/Library/CloudStorage/x", home + "/Library/com.apple.x", home + "/Library/Group Containers/x"]
 let allowed = ["/Applications/A.app", "/Volumes/Platte/x", "/Users/Shared/x", home + "/Documents/x", home + "/projekt",
-               home + "/Library/Application Support/Weg", home + "/Library/Caches/Foo/tief"]
+               home + "/Library/Application Support/Weg", home + "/Library/Caches/Foo/tief",
+               home + "/Library/Parallels", home + "/Library/Parallels/Downloads/x.iso"]
 check("gesperrte Orte: " + locked.filter { protectionReason($0, home: home) == nil }.joined(separator: ", "),
       locked.allSatisfy { protectionReason($0, home: home) != nil })
 check("erlaubte Orte: " + allowed.filter { protectionReason($0, home: home) != nil }.joined(separator: ", "),
@@ -174,6 +176,7 @@ func put(_ path: String, _ mb: Int = 1) {
 func there(_ path: String) -> Bool { files.fileExists(atPath: users + "/" + path) }
 put("ich/a"); put("Shared/a"); put("gast/Movies/Film 'ü\" $(x).mov", 3); put("gast/Movies/b.mov"); put("gast/alt/tief/x", 2)
 put("gast/klein/k", 0); put("gast/.ssh/id"); put("gast/Library/Keychains/k"); put("gast/.Trash/b.mov"); put("zwei/x")
+put("gast/Library/Parallels/Downloads/w.iso")
 try files.createSymbolicLink(atPath: users + "/link", withDestinationPath: home)
 check("andere Benutzer", otherUsers(home: users + "/ich", users: users) == ["gast", "zwei"])
 check("eigener Ordner zählt nicht", otherUser(of: users + "/ich/a", home: users + "/ich", users: users) == nil
@@ -205,6 +208,9 @@ let answers = try adminTrashAll([adminItem(film), adminItem("gast/Movies/b.mov")
 check("fremde Datei im Papierkorb des Besitzers", answers[0] == "" && !there(film) && there("gast/.Trash/Film 'ü\" $(x).mov"))
 check("Papierkorb überschreibt nichts", answers[1] == "" && there("gast/.Trash/b.mov") && there("gast/.Trash/b 2.mov"))
 check("Geschütztes bleibt", zip(answers[2...], ["Standardordner", "geschützt", "Schlüssel", "Wichtige Daten", "Papierkorb", "geschützt", "geschützt", "geschützt"]).allSatisfy { $0.contains($1) } && there("gast/.ssh/id") && there("gast/Library/Keychains/k") && there("Shared/a"))
+
+check("Programmordner in fremder Library", try adminTrashAll([adminItem("gast/Library/Parallels")], users: users) == [""]
+      && !there("gast/Library/Parallels") && there("gast/.Trash/Parallels/Downloads/w.iso"))
 
 let deep = adminItem("gast/alt/tief")
 try files.moveItem(atPath: users + "/gast/alt", toPath: users + "/gast/neu")
