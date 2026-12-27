@@ -1,5 +1,6 @@
 //claude
 // Prüft Scanner, Regeln und Papierkorb mit eigenen Testordnern. Start: ./test.sh
+import CryptoKit
 import Foundation
 
 // Hilfsprozess für den Test "läuft gerade"
@@ -431,6 +432,63 @@ var few = rlimit(rlim_cur: 40, rlim_max: limit.rlim_max); setrlimit(RLIMIT_NOFIL
 let deepAnswer = try empty(trashItem(bin + "tief"))
 setrlimit(RLIMIT_NOFILE, &limit)
 check("Papierkorb: sehr tiefer Ordner gelöscht" + deepAnswer[0], deepAnswer == [""] && !there(bin + "tief") && there(bin + "nachbar"))
+
+// Updates
+check("Versionen vergleichen", isNewer("1.4.1", than: "1.4") && isNewer("1.10", than: "1.9.9") && isNewer("v2", than: "1.5") && !isNewer("1.4", than: "1.4.0")
+      && !isNewer("1.3", than: "1.4") && !isNewer("1.x", than: "1.0") && !isNewer("", than: "0"))
+func answer(_ url: String, digest: String?, draft: Bool = false) -> Data {
+    let asset = ["name": "SSD-Check-9.1.zip", "browser_download_url": url, "digest": digest]
+    return try! JSONSerialization.data(withJSONObject: ["tag_name": "v9.1", "draft": draft, "prerelease": false, "assets": [asset.compactMapValues { $0 }]])
+}
+let goodURL = releasePage + "/download/v9.1/SSD-Check-9.1.zip", goodDigest = "sha256:" + String(repeating: "a", count: 64)
+check("Update erkannt", parseRelease(answer(goodURL, digest: goodDigest))?.version == "9.1")
+check("Unsichere Updates abgelehnt", [answer("https://example.com/SSD-Check-9.1.zip", digest: goodDigest), answer(goodURL, digest: nil),
+      answer(goodURL, digest: "sha256:ab"), answer(goodURL, digest: goodDigest, draft: true), Data("x".utf8)].allSatisfy { parseRelease($0) == nil })
+let noon = Date()
+check("Einmal am Tag suchen", updateCheckDue(last: nil) && !updateCheckDue(last: noon - 3600, now: noon) && updateCheckDue(last: noon - 90_000, now: noon)
+      && updateCheckDue(last: noon + 90_000, now: noon))
+
+func makeApp(_ folder: String, version: String, id: String = appIdentifier) throws -> URL {
+    let app = URL(fileURLWithPath: base + "/" + folder + "/SSD-Check.app")
+    try files.createDirectory(at: app.appendingPathComponent("Contents/MacOS"), withIntermediateDirectories: true)
+    try files.copyItem(atPath: CommandLine.arguments[0], toPath: app.path + "/Contents/MacOS/SSD-Check")
+    NSDictionary(dictionary: ["CFBundleIdentifier": id, "CFBundleExecutable": "SSD-Check", "CFBundlePackageType": "APPL",
+                              "CFBundleShortVersionString": version, "LSMinimumSystemVersion": "14.0"]).write(to: app.appendingPathComponent("Contents/Info.plist"), atomically: true)
+    tool("/usr/bin/codesign", ["--force", "--sign", "-", app.path])
+    return app
+}
+func tool(_ program: String, _ arguments: [String]) {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: program); process.arguments = arguments; process.standardError = FileHandle.nullDevice
+    try! process.run(); process.waitUntilExit()
+}
+func pack(_ app: URL) throws -> (Data, Release) {
+    let zip = base + "/update-\(UUID().uuidString).zip"
+    tool("/usr/bin/ditto", ["-c", "-k", "--keepParent", app.path, zip])
+    let data = try Data(contentsOf: URL(fileURLWithPath: zip))
+    return (data, Release(version: "9.1", download: URL(string: goodURL)!, sha256: SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()))
+}
+func installedVersion(_ app: URL) -> String? { NSDictionary(contentsOf: app.appendingPathComponent("Contents/Info.plist"))?["CFBundleShortVersionString"] as? String }
+let oldApp = try makeApp("alt", version: "1.0")
+let (update, updateRelease) = try pack(makeApp("neu", version: "9.1"))
+func refuses(_ data: Data, _ release: Release) -> Bool {
+    do { try installUpdate(data, release: release, app: oldApp); return false } catch { return installedVersion(oldApp) == "1.0" }
+}
+check("Update: falsche Prüfsumme", refuses(update + Data([0]), updateRelease))
+let (foreign, foreignRelease) = try pack(makeApp("fremd", version: "9.1", id: "com.example.x"))
+check("Update: fremde App", refuses(foreign, foreignRelease))
+let (other, otherRelease) = try pack(makeApp("falsch", version: "8.0"))
+check("Update: falsche Version", refuses(other, otherRelease))
+let damaged = try makeApp("defekt", version: "9.1")
+try Data("x".utf8).write(to: damaged.appendingPathComponent("Contents/zusatz"))
+let (bad, badRelease) = try pack(damaged)
+check("Update: kaputte Signatur", refuses(bad, badRelease))
+chmod(base + "/alt", 0o500)
+check("Update: Ordner nicht änderbar", refuses(update, updateRelease))
+chmod(base + "/alt", 0o700)
+check("Update: geschützter Ort erkannt", reasonNotToReplace(URL(fileURLWithPath: "/private/var/x/AppTranslocation/y/d/SSD-Check.app")) != nil)
+try installUpdate(update, release: updateRelease, app: oldApp)
+check("Update installiert", try installedVersion(oldApp) == "9.1" && (try files.contentsOfDirectory(atPath: base + "/alt")) == ["SSD-Check.app"])
 
 // Weg über osascript, hier ohne Admin-Rechte
 let odd = "a 'b' \"c\" $(x) ü\\ \n\u{2028}ende"

@@ -21,6 +21,7 @@ Die App ist nicht von Apple beglaubigt. Wie du sie trotzdem öffnest, steht im R
 - „Für KI kopieren“: Infos zu einem Ordner kopieren und eine KI fragen, ob man ihn noch braucht
 - „Alles für KI kopieren“: Vorschläge und größte Ordner als fertige Frage kopieren und sich beraten lassen
 - Programme beobachten: Welches deiner Programme schreibt gerade wie viel, und in welche Dateien?
+- Updates: fragt höchstens einmal am Tag bei GitHub nach und installiert neue Versionen mit einem Klick, abschaltbar im Menü „SSD-Check“
 - Fünf Sprachen: Deutsch, Englisch, Französisch, Spanisch und Italienisch, umschaltbar über die Weltkugel
 - Andere Benutzer mit Admin-Passwort scannen und aufräumen, mit eigener Rückfrage für jeden Eintrag
 

@@ -67,7 +67,7 @@ final class AppModel: ObservableObject {
     var approved: [Suggestion] = []
     @Published var notice: Notice?
 
-    struct Notice { let title: String; let text: String; var locked: [String] = [] }     // locked: im Finder zeigen
+    struct Notice { let title: String; let text: String; var locked: [String] = []; var link: URL? }     // locked: im Finder zeigen
 
     let home = resolved(ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()) ?? NSHomeDirectory()
     private var installed = InstalledApps()

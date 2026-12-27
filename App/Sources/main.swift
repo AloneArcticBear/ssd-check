@@ -4,10 +4,12 @@ import SwiftUI
 struct SSDCheckApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var watch = WatchModel()
+    @StateObject private var update = UpdateModel()
 
     var body: some Scene {
         Window("SSD-Check", id: "main") {
-            ContentView().environmentObject(model)
+            ContentView().environmentObject(model).environmentObject(update)
+                .task { await update.checkAtLaunch() }
                 .onAppear {
                     // "--scan Ordner" startet direkt mit einem bestimmten Ordner.
                     let arguments = CommandLine.arguments
@@ -19,6 +21,10 @@ struct SSDCheckApp: App {
         }
         .defaultSize(width: 980, height: 660)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(t("Nach Updates suchen …")) { update.checkNow(model) }
+                Toggle(t("Automatisch nach Updates suchen"), isOn: $update.automatic)
+            }
             CommandGroup(replacing: .newItem) {
                 Button(t("Ganzen Mac scannen")) { model.startScan("/") }
                 Menu(t("Ordner scannen")) { ScanFolderOptions().environmentObject(model) }

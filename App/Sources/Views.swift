@@ -6,7 +6,8 @@ struct ContentView: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Group {
+        VStack(spacing: 0) {
+            UpdateBar()
             switch model.phase {
             case .start: StartView()
             case .scanning: ScanningView()
@@ -18,6 +19,9 @@ struct ContentView: View {
             get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
             if let locked = model.notice?.locked, !locked.isEmpty {
                 Button(t("Im Finder zeigen")) { model.reveal(locked) }
+            }
+            if let link = model.notice?.link {
+                Button(t("Webseite öffnen")) { NSWorkspace.shared.open(link) }
             }
             Button("OK", role: .cancel) {}
         } message: {
