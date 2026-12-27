@@ -1,0 +1,326 @@
+//claude
+import AppKit
+import SwiftUI
+
+/// Kleines threadsicheres Signal zum Abbrechen eines Scans.
+final class CancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    var isSet: Bool { lock.withLock { value } }
+    func set() { lock.withLock { value = true } }
+}
+
+enum Page: Hashable {
+    case overview, category(Category), folders
+}
+
+@MainActor
+final class AppModel: ObservableObject {
+    enum Phase { case start, scanning, ready, moving }
+
+    @Published var phase = Phase.start
+    @Published var page: Page? = .overview
+    @Published var progressFiles = 0
+    @Published var progressPath = ""
+    @Published var suggestions: [Suggestion] = []
+    @Published var marked = Selection()
+    @Published var blocked: [String] = []
+    @Published var unreadable = 0
+    @Published var root: Node?
+    @Published var folder: Node?
+    @Published var disk: (free: Int64, total: Int64)?
+    @Published var selectedNode: Node.ID?
+    @Published var viewMode = ViewMode(rawValue: UserDefaults.standard.string(forKey: "Ansicht") ?? "") ?? .list {
+        didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "Ansicht") }
+    }
+    @Published var sortMode = SortMode(rawValue: UserDefaults.standard.string(forKey: "Sortierung") ?? "") ?? .size {
+        didSet { sortCache = [:]; UserDefaults.standard.set(sortMode.rawValue, forKey: "Sortierung") }
+    }
+    @Published var ascending = UserDefaults.standard.bool(forKey: "Aufsteigend") {
+        didSet { sortCache = [:]; UserDefaults.standard.set(ascending, forKey: "Aufsteigend") }
+    }
+    @Published var details: [Node.ID: Details] = [:]
+    var sortCache: [Node.ID: [Node]] = [:]
+    var iconsPerRow = 1
+    @Published var selectedSuggestion: UUID?
+    @Published var preview: URL?
+    @Published var copiedNode: Node.ID?
+    @Published var confirming = false
+    @Published var busyText = ""
+    @Published var scannedUsers: Set<String> = []   // andere Benutzer, mit Admin-Rechten gescannt
+    @Published var askingOwn = false
+    @Published var questions: [Suggestion] = []
+    @Published var questionCount = 0
+    @Published var buttonReady = true
+    var approved: [Suggestion] = []
+    @Published var notice: Notice?
+
+    struct Notice { let title: String; let text: String }
+
+    let home = resolved(ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()) ?? NSHomeDirectory()
+    private var installed = InstalledApps()
+    private var cancelFlag = CancelFlag()
+
+    init() {
+        updateDisk()
+        // Leertaste fürs ganze Fenster, egal welcher Bereich gerade den Fokus hat.
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let handled = MainActor.assumeIsolated { self?.handleKey(event) ?? false }
+            return handled ? nil : event
+        }
+    }
+
+    private func handleKey(_ event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard modifiers.isEmpty, phase == .ready, !confirming, notice == nil,
+              let window = event.window, !(window is NSPanel), !(window.firstResponder is NSText) else { return false }
+        if handleArrow(event.keyCode) { return true }
+        guard event.keyCode == 49, let path = selectedPath else { return false }
+        if !event.isARepeat { togglePreview(path) }
+        return true
+    }
+
+    /// Pfad der ausgewählten Zeile auf der aktuellen Seite.
+    private var selectedPath: String? {
+        switch page {
+        case .folders:
+            return activeNode.flatMap { $0.kind == .smallFiles ? nil : $0.path }
+        case .category(let category):
+            return items(in: category).first { $0.id == selectedSuggestion }?.path
+        default:
+            return nil
+        }
+    }
+
+    // MARK: Auswertung
+
+    var categories: [Category] {
+        Category.allCases.filter { !items(in: $0).isEmpty }.sorted { size(of: $0) > size(of: $1) }
+    }
+    var safeSize: Int64 { suggestions.filter(\.safe).reduce(0) { $0 + $1.size } }
+    var checkSize: Int64 { suggestions.filter { !$0.safe }.reduce(0) { $0 + $1.size } }
+
+    func items(in category: Category) -> [Suggestion] { suggestions.filter { $0.category == category } }
+    func size(of category: Category) -> Int64 { items(in: category).reduce(0) { $0 + $1.size } }
+
+    func updateDisk() {
+        guard let values = try? FileManager.default.attributesOfFileSystem(forPath: home),
+              let free = values[.systemFreeSize] as? Int64, let total = values[.systemSize] as? Int64
+        else { return }
+        disk = (free, total)
+    }
+
+    // MARK: Scannen
+
+    func startScan(_ path: String) {
+        guard phase != .scanning, phase != .moving else { return }
+        let before = phase
+        phase = .scanning
+        progressFiles = 0
+        progressPath = ""
+        let flag = CancelFlag()
+        cancelFlag = flag
+        let home = home
+
+        Task.detached(priority: .userInitiated) {
+            // Sonst bremst macOS den Scan, sobald das Fenster verdeckt ist.
+            let activity = ProcessInfo.processInfo.beginActivity(options: .userInitiated, reason: "Scan")
+            defer { ProcessInfo.processInfo.endActivity(activity) }
+            let installed = InstalledApps.load(home: home)
+            let rules = Rules(home: home, installed: installed)
+            let outcome = Result { () -> (ScanResult, [Suggestion], [String]) in
+                let result = try scan(path, isCancelled: { flag.isSet }, progress: { files, current in
+                    Task { @MainActor in
+                        self.progressFiles = files
+                        self.progressPath = current
+                    }
+                })
+                // Andere Benutzer nur über den eigenen Weg mit Einzelrückfrage.
+                let suggestions = rules.suggestions(for: result.root).filter { otherUser(of: $0.path, home: home) == nil }
+                return (result, suggestions, rules.blockedFolders(in: result.root))
+            }
+            await MainActor.run {
+                switch outcome {
+                case .success(let (result, suggestions, blocked)):
+                    self.installed = installed
+                    self.details = [:]
+                    self.sortCache = [:]
+                    self.scannedUsers = []
+                    self.selectedNode = nil
+                    self.root = result.root
+                    self.folder = result.root
+                    self.unreadable = result.unreadable
+                    self.suggestions = suggestions
+                    self.blocked = blocked
+                    self.marked.clear()
+                    self.page = .overview
+                    self.phase = .ready
+                case .failure(let error):
+                    self.phase = before
+                    if !flag.isSet { self.notice = Notice(title: "Scan nicht möglich", text: error.localizedDescription) }
+                }
+                self.updateDisk()
+            }
+        }
+    }
+
+    func cancelScan() { cancelFlag.set() }
+
+    func chooseFolder() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.prompt = "Scannen"
+        if panel.runModal() == .OK, let url = panel.url { startScan(url.path) }
+    }
+
+    // MARK: Ankreuzen und Verschieben
+
+    func setMarked(_ item: Suggestion, _ on: Bool) {
+        if on, lockReason(item) != nil { return }
+        marked.set(item, on)
+    }
+
+    /// Eintrag der Ordneransicht: vorhandener Vorschlag oder eigene Auswahl.
+    func selectable(_ node: Node) -> Suggestion {
+        let path = node.path
+        return suggestions.first { $0.path == path }
+            ?? Suggestion(node: node, path: path, category: .own, safe: false, title: node.name,
+                          hint: "Von dir ausgewählt. Prüfe vorher, ob du das noch brauchst.")
+    }
+
+    /// Grund, warum man etwas nicht ankreuzen kann, sonst nil.
+    func lockReason(_ item: Suggestion) -> String? {
+        if item.node.kind == .smallFiles { return "Erst öffnen, dann einzeln auswählen." }
+        if marked.covers(item.path) { return "Der übergeordnete Ordner ist schon ausgewählt." }
+        if let user = otherUser(of: item.path, home: home) {
+            return scannedUsers.contains(user) ? otherProtection(item.path, user: user)
+                : "Gehört „\(user)“. Erst links „Andere Benutzer scannen“ anklicken."
+        }
+        if item.category == .trash { return "Der Papierkorb wird im Finder geleert." }
+        return item.category == .own ? protectionReason(item.path, home: home) : nil
+    }
+
+    /// Kreuzt nur Vorschläge an, die sicher neu erzeugt werden.
+    func markSafe(in category: Category? = nil) {
+        for item in suggestions where item.safe && (category == nil || item.category == category) {
+            marked.set(item, true)
+        }
+    }
+
+    /// Verschiebt nur, was in den Rückfragen bestätigt wurde.
+    func move(_ items: [Suggestion]) {
+        guard phase == .ready, !items.isEmpty else { return }
+        phase = .moving
+        let home = home
+        Task {
+            var count = 0
+            var size: Int64 = 0
+            var problems: [String] = []
+            @MainActor func done(_ item: Suggestion) {
+                count += 1
+                size += item.size
+                removeFromTree(item.node)
+                suggestions.removeAll { relative($0.path, to: item.path) != nil }
+            }
+            let others = items.filter { otherUser(of: $0.path, home: home) != nil }
+            for item in items where otherUser(of: item.path, home: home) == nil {
+                busyText = "Verschiebe \(item.title) …"
+                let error = await Task.detached { () -> String? in
+                    do { try moveToTrash(item, home: home); return nil } catch { return error.localizedDescription }
+                }.value
+                if let error {
+                    problems.append("\(item.title): \(error)")
+                } else {
+                    done(item)
+                }
+            }
+            if !others.isEmpty {
+                busyText = "Verschiebe Einträge anderer Benutzer …"
+                for (item, answer) in zip(others, await moveOthers(others)) {
+                    if answer.isEmpty { done(item) } else { problems.append("\(item.title): \(answer)") }
+                }
+            }
+            marked.clear()
+            sortCache = [:]
+            showParentIfGone()
+            if case .category(let category) = page, self.items(in: category).isEmpty { page = .overview }
+            phase = .ready
+            updateDisk()
+            var text = "\(count) verschoben (\(formatted(size))).\nDer Platz wird erst frei, wenn \(others.isEmpty ? "du den Papierkorb leerst" : "jeder Benutzer seinen Papierkorb leert")."
+            if !problems.isEmpty { text += "\n\nNicht verschoben:\n" + problems.joined(separator: "\n") }
+            notice = Notice(title: problems.isEmpty ? "Fertig" : "Teilweise fertig", text: text)
+        }
+    }
+
+    /// Wurde der geöffnete Ordner selbst verschoben, zurück zum obersten Ordner.
+    private func showParentIfGone() {
+        var node = folder
+        while let current = node, current !== root {
+            guard let parent = current.parent, parent.children.contains(where: { $0 === current }) else {
+                folder = root
+                return
+            }
+            node = parent
+        }
+    }
+
+    // MARK: Finder und Einstellungen
+
+    /// Vorschau wie im Finder (Quick Look) ein- oder ausschalten.
+    func togglePreview(_ path: String?) {
+        guard preview == nil, let path else { preview = nil; return }
+        if FileManager.default.fileExists(atPath: path) { preview = URL(fileURLWithPath: path) }
+    }
+
+    /// Doppelklick: Ordner öffnen, Datei ansehen, kleine Dateien einzeln auflisten.
+    func open(_ node: Node) {
+        switch node.kind {
+        case .folder:
+            folder = node
+            selectedNode = nil
+        case .file: togglePreview(node.path)
+        case .smallFiles:
+            objectWillChange.send()
+            let parent = node.parent
+            expandSmallFiles(node)
+            if let parent, parent.children.contains(where: { $0 === node }) {
+                notice = Notice(title: "Nicht möglich", text: "Die kleinen Dateien in diesem Ordner darf die App nicht einzeln auflisten.")
+            }
+            if let parent {
+                sortCache[parent.id] = nil
+                Task { await loadDetails(of: parent) }
+            }
+        }
+    }
+
+    func reveal(_ path: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    }
+
+    func copyForAI(_ node: Node, hint: String? = nil) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(textForAI(node, home: home, installed: installed, hint: hint),
+                                       forType: .string)
+        // Kurz "Kopiert" anzeigen.
+        copiedNode = node.id
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            if copiedNode == node.id { copiedNode = nil }
+        }
+    }
+
+    func openPrivacySettings() {
+        let address = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
+        if let url = URL(string: address) { NSWorkspace.shared.open(url) }
+    }
+
+    func shortPath(_ path: String) -> String {
+        guard let rest = relative(path, to: home) else { return path }
+        return rest.isEmpty ? "~" : "~/" + rest
+    }
+}
+
+func formatted(_ size: Int64) -> String {
+    ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
+}

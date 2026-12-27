@@ -1,0 +1,6 @@
+#claude
+.DS_Store
+SSD-Check.app/
+*.textClipping
+mac_storage_check.command
+__pycache__/

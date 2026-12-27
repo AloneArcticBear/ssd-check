@@ -1,0 +1,65 @@
+//claude
+import SwiftUI
+
+struct SSDCheckApp: App {
+    @StateObject private var model = AppModel()
+
+    var body: some Scene {
+        Window("SSD-Check", id: "main") {
+            ContentView().environmentObject(model)
+                .onAppear {
+                    // "--scan Ordner" startet direkt mit einem bestimmten Ordner.
+                    let arguments = CommandLine.arguments
+                    if model.phase == .start, let index = arguments.firstIndex(of: "--scan"),
+                       index + 1 < arguments.count {
+                        model.startScan(arguments[index + 1])
+                    }
+                }
+        }
+        .defaultSize(width: 980, height: 660)
+        .commands {
+            // Wie im Finder: Cmd+1 bis Cmd+4 wechselt die Ansicht.
+            CommandGroup(before: .sidebar) {
+                ForEach(Array(ViewMode.allCases.enumerated()), id: \.element) { index, mode in
+                    Button("Als \(mode.rawValue)") {
+                        model.viewMode = mode
+                        if model.phase == .ready { model.page = .folders }
+                    }
+                    .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
+                }
+                Menu("Sortieren nach") { SortOptions().environmentObject(model) }
+                Divider()
+            }
+        }
+    }
+}
+
+/// "--report [Ordner]" gibt die Vorschläge als Text aus, ohne Fenster.
+let arguments = CommandLine.arguments
+do {
+    // Kurzer Aufruf mit Admin-Rechten, siehe OtherUsers.swift.
+    if let answer = try adminCommand(arguments) {
+        FileHandle.standardOutput.write(answer)
+        exit(0)
+    }
+} catch {
+    FileHandle.standardError.write(Data(error.localizedDescription.utf8))
+    exit(1)
+}
+if let index = arguments.firstIndex(of: "--report") {
+    let home = resolved(ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()) ?? NSHomeDirectory()
+    do {
+        let result = try scan(index + 1 < arguments.count ? arguments[index + 1] : "/")
+        let rules = Rules(home: home, installed: .load(home: home))
+        print("Gescannt: \(result.root.path)\t\(result.root.size / MB) MB\t\(result.files) Dateien\t\(result.unreadable) nicht lesbar")
+        for item in rules.suggestions(for: result.root) {
+            print("\(item.safe ? "sicher" : "prüfen")\t\(item.size / MB) MB\t\(item.category.rawValue)\t\(item.path)\(item.leftover ? "\tRest?" : "")")
+        }
+        print("Kein Zugriff: \(rules.blockedFolders(in: result.root))")
+    } catch {
+        print(error.localizedDescription)
+        exit(1)
+    }
+} else {
+    SSDCheckApp.main()
+}

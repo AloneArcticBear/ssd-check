@@ -1,0 +1,364 @@
+//claude
+import QuickLook
+import SwiftUI
+
+struct ContentView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Group {
+            switch model.phase {
+            case .start: StartView()
+            case .scanning: ScanningView()
+            case .ready, .moving: ResultView()
+            }
+        }
+        .frame(minWidth: 820, minHeight: 520)
+        .alert(model.notice?.title ?? "", isPresented: Binding(
+            get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
+            Button("OK") {}
+        } message: {
+            Text(model.notice?.text ?? "")
+        }
+    }
+}
+
+struct StartView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 18) {
+            Image(systemName: "internaldrive").font(.system(size: 72)).foregroundStyle(.tint)
+            Text("SSD-Check").font(.largeTitle.bold())
+            Text("Findet Speicherfresser und schlägt vor, was weg kann.").foregroundStyle(.secondary)
+            DiskBar().frame(width: 360)
+            Button { model.startScan("/") } label: {
+                Text("Ganzen Mac scannen").frame(width: 200)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
+            Button("Ordner auswählen …") { model.chooseFolder() }
+            VStack(spacing: 6) {
+                Text("Für ein vollständiges Ergebnis braucht die App Festplattenvollzugriff. Danach neu starten.")
+                Button("Einstellungen öffnen") { model.openPrivacySettings() }.buttonStyle(.link)
+            }
+            .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+        }
+        .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct ScanningView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 14) {
+            ProgressView().controlSize(.large)
+            Text("\(model.progressFiles) Dateien gelesen").font(.title3).monospacedDigit()
+            Text(model.shortPath(model.progressPath)).font(.callout).foregroundStyle(.secondary)
+                .lineLimit(1).truncationMode(.middle).frame(maxWidth: 560)
+            Button("Abbrechen") { model.cancelScan() }.keyboardShortcut(.cancelAction)
+            Text("Bleibt die Zahl stehen, wartet macOS auf deine Erlaubnis für einen Ordner.")
+                .font(.caption).foregroundStyle(.secondary).padding(.top, 8)
+        }
+        .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct DiskBar: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        if let disk = model.disk, disk.total > 0 {
+            let used = Double(disk.total - disk.free) / Double(disk.total)
+            VStack(alignment: .leading, spacing: 4) {
+                ProgressView(value: used).tint(used > 0.9 ? .red : used > 0.75 ? .orange : .accentColor)
+                Text("\(formatted(disk.free)) frei von \(formatted(disk.total))")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+struct ResultView: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        NavigationSplitView {
+            List(selection: $model.page) {
+                Label("Übersicht", systemImage: "square.grid.2x2").tag(Page.overview)
+                Section("Vorschläge") {
+                    ForEach(model.categories) { category in
+                        HStack {
+                            Label(category.rawValue, systemImage: category.symbol)
+                            Spacer()
+                            Text(formatted(model.size(of: category))).font(.caption).foregroundStyle(.secondary)
+                        }
+                        .tag(Page.category(category))
+                    }
+                }
+                Section("Speicher") {
+                    Label("Alle Ordner", systemImage: "folder").tag(Page.folders)
+                    if model.usersNode != nil, !otherUsers(home: model.home).isEmpty {
+                        Button { model.scanOtherUsers() } label: { Label("Andere Benutzer scannen", systemImage: "person.2") }
+                            .buttonStyle(.plain)
+                            .help("Fragt nach deinem Admin-Passwort und liest die Ordner anderer Benutzer")
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 230, ideal: 260)
+            .safeAreaInset(edge: .bottom) { DiskBar().padding(12) }
+        } detail: {
+            VStack(spacing: 0) {
+                switch model.page ?? .overview {
+                case .overview: OverviewPage()
+                case .category(let category): CategoryPage(category: category)
+                case .folders: FolderPage()
+                }
+                Divider()
+                ActionBar()
+            }
+        }
+        .disabled(model.phase == .moving)
+        .toolbar {
+            Button { model.chooseFolder() } label: { Label("Ordner scannen", systemImage: "folder.badge.gearshape") }
+                .help("Einen bestimmten Ordner scannen")
+            Button { model.startScan("/") } label: { Label("Neu scannen", systemImage: "arrow.clockwise") }
+                .help("Ganzen Mac neu scannen")
+        }
+        .quickLookPreview($model.preview)
+        .sheet(isPresented: $model.confirming) {
+            if !model.askingOwn, let item = model.questions.first { OtherUserQuestion(item: item) } else { ConfirmSheet() }
+        }
+    }
+}
+
+struct OverviewPage: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 14) {
+                    SummaryCard(title: "Sicher löschbar", size: model.safeSize, color: .green,
+                                text: "Wird bei Bedarf neu erzeugt")
+                    SummaryCard(title: "Erst prüfen", size: model.checkSize, color: .orange,
+                                text: "Könntest du noch brauchen")
+                }
+                if !model.blocked.isEmpty || model.unreadable > 0 { AccessHint() }
+                if model.categories.isEmpty {
+                    Text("Keine Vorschläge gefunden.").foregroundStyle(.secondary)
+                }
+                let biggest = Double(model.categories.first.map(model.size(of:)) ?? 1)
+                ForEach(model.categories) { category in
+                    Button { model.page = .category(category) } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: category.symbol).font(.title3).frame(width: 28).foregroundStyle(.tint)
+                            VStack(alignment: .leading, spacing: 5) {
+                                HStack {
+                                    Text(category.rawValue)
+                                    Spacer()
+                                    Text(formatted(model.size(of: category))).monospacedDigit()
+                                }
+                                ProgressView(value: Double(model.size(of: category)), total: max(biggest, 1))
+                            }
+                            Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(22)
+        }
+        .navigationTitle("Übersicht")
+    }
+}
+
+struct SummaryCard: View {
+    let title: String
+    let size: Int64
+    let color: Color
+    let text: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).foregroundStyle(.secondary)
+            Text(formatted(size)).font(.system(size: 30, weight: .semibold)).foregroundStyle(color)
+            Text(text).font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+struct AccessHint: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock").foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 2) {
+                if !model.blocked.isEmpty {
+                    Text("Kein Zugriff, fehlt hier: \(model.blocked.joined(separator: ", "))").bold()
+                }
+                Text("\(model.unreadable) Ordner und Dateien waren nicht lesbar. Mit Festplattenvollzugriff wird der Scan vollständiger.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button("Einstellungen öffnen") { model.openPrivacySettings() }
+        }
+        .padding(12)
+        .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+struct CategoryPage: View {
+    @EnvironmentObject var model: AppModel
+    let category: Category
+
+    var body: some View {
+        let items = model.items(in: category)
+        List(items, selection: $model.selectedSuggestion) { item in SuggestionRow(item: item) }
+            .navigationTitle(category.rawValue)
+            .toolbar {
+                if items.contains(where: \.safe) {
+                    Button("Sichere ankreuzen") { model.markSafe(in: category) }
+                }
+            }
+    }
+}
+
+struct MarkBox: View {
+    @EnvironmentObject var model: AppModel
+    let item: Suggestion
+
+    var body: some View {
+        let reason = model.lockReason(item)
+        Toggle(item.title, isOn: Binding(
+            get: { model.marked.contains(item.path) || model.marked.covers(item.path) },
+            set: { model.setMarked(item, $0) }))
+            .toggleStyle(.checkbox).labelsHidden().disabled(reason != nil)
+            .help(reason ?? "Zum Löschen auswählen")
+    }
+}
+
+struct SuggestionRow: View {
+    @EnvironmentObject var model: AppModel
+    let item: Suggestion
+
+    var body: some View {
+        HStack(spacing: 12) {
+            MarkBox(item: item)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack {
+                    Text(item.title).lineLimit(1)
+                    Text(item.safe ? "sicher" : "prüfen").font(.caption2)
+                        .padding(.horizontal, 6).padding(.vertical, 1)
+                        .background((item.safe ? Color.green : .orange).opacity(0.2), in: Capsule())
+                    if item.leftover {
+                        Text("Rest?").font(.caption2).padding(.horizontal, 6).padding(.vertical, 1)
+                            .background(Color.purple.opacity(0.2), in: Capsule())
+                            .help("Vermutlich Rest einer gelöschten App")
+                    }
+                }
+                Text(item.hint).font(.callout).foregroundStyle(.secondary)
+                Text(model.shortPath(item.path)).font(.caption).foregroundStyle(.tertiary)
+                    .lineLimit(1).truncationMode(.middle).help(item.path)
+            }
+            Spacer()
+            Text(formatted(item.size)).monospacedDigit()
+            CopyForAIButton(node: item.node, hint: item.hint, showsText: false)
+            Button { model.reveal(item.path) } label: {
+                Image(systemName: "magnifyingglass").frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+                .buttonStyle(.borderless).help("Im Finder zeigen")
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// Kopiert eine fertige Frage mit Pfad, Größe und Inhalt, zum Einfügen in eine KI.
+struct CopyForAIButton: View {
+    @EnvironmentObject var model: AppModel
+    let node: Node
+    let hint: String?
+    let showsText: Bool
+
+    var body: some View {
+        let copied = model.copiedNode == node.id
+        Button { model.copyForAI(node, hint: hint) } label: {
+            let symbol = copied ? "checkmark" : "sparkles"
+            if showsText {
+                Label(copied ? "Kopiert" : "Für KI kopieren", systemImage: symbol)
+            } else {
+                Image(systemName: symbol).frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+        }
+        .modifier(BorderlessIf(active: !showsText))
+        .accessibilityLabel(copied ? "Kopiert" : "Für KI kopieren")
+        .help("Kopiert eine fertige Frage mit Namen und Größen. Füge sie in Claude oder eine andere KI ein.")
+    }
+}
+
+private struct BorderlessIf: ViewModifier {
+    let active: Bool
+    func body(content: Content) -> some View {
+        if active { content.buttonStyle(.borderless) } else { content.buttonStyle(.bordered) }
+    }
+}
+
+struct ActionBar: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        HStack {
+            if model.phase == .moving {
+                ProgressView().controlSize(.small)
+                Text(model.busyText)
+            } else if model.marked.isEmpty {
+                Text("Nichts ausgewählt").foregroundStyle(.secondary)
+            } else {
+                Text("\(model.marked.count) ausgewählt, \(formatted(model.marked.size))")
+                Button("Auswahl aufheben") { model.marked.clear() }.buttonStyle(.link)
+            }
+            Spacer()
+            if model.safeSize > 0 { Button("Alles Sichere ankreuzen") { model.markSafe() } }
+            Button("In den Papierkorb …") { model.askBeforeMoving() }
+                .buttonStyle(.borderedProminent).disabled(model.marked.isEmpty)
+        }
+        .padding(12)
+    }
+}
+
+struct ConfirmSheet: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("In den Papierkorb legen?").font(.title2.bold())
+            Text("Ausgewählt: \(model.ownMarked.count), \(formatted(model.ownMarked.reduce(0) { $0 + $1.size })). Bis du den Papierkorb leerst, kannst du alles zurückholen.")
+                .foregroundStyle(.secondary)
+            List(model.ownMarked) { item in
+                HStack(alignment: .top) {
+                    Image(systemName: item.safe ? "checkmark.circle" : "exclamationmark.triangle.fill")
+                        .foregroundStyle(item.safe ? .green : .orange)
+                    VStack(alignment: .leading) {
+                        Text(item.title)
+                        Text(item.hint).font(.caption).foregroundStyle(.secondary)
+                        Text(model.shortPath(item.path)).font(.caption).foregroundStyle(.tertiary)
+                    }
+                    Spacer()
+                    Text(formatted(item.size)).monospacedDigit()
+                }
+            }
+            .frame(minHeight: 220)
+            HStack {
+                Spacer()
+                Button("Abbrechen") { model.confirming = false }.keyboardShortcut(.cancelAction)
+                // Absichtlich ohne Enter-Kürzel, damit nichts aus Versehen verschoben wird.
+                Button("In den Papierkorb legen", role: .destructive) { model.answerOwn() }
+            }
+        }
+        .padding(20).frame(width: 600, height: 440)
+    }
+}

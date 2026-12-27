@@ -1,0 +1,234 @@
+//claude
+// Prüft Scanner, Regeln und Papierkorb mit eigenen Testordnern. Start: ./test.sh
+import Foundation
+
+// Hilfsprozess für den Test "läuft gerade"
+if ProcessInfo.processInfo.environment["NUR_WARTEN"] != nil { sleep(10); exit(0) }
+
+let files = FileManager.default
+let base = resolved(NSTemporaryDirectory())! + "/ssd-check-test-\(getpid())"
+let home = base + "/home"
+var failures = 0
+
+func check(_ name: String, _ ok: Bool) {
+    print(ok ? "OK      \(name)" : "FEHLER  \(name)")
+    if !ok { failures += 1 }
+}
+func make(_ path: String, mb: Int = 0) {
+    let full = home + "/" + path
+    try! files.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    files.createFile(atPath: full, contents: Data(repeating: 1, count: mb * Int(MB)))
+}
+func exists(_ path: String) -> Bool { files.fileExists(atPath: home + "/" + path) }
+
+make("proj ü/package.json"); make("proj ü/node_modules/a/x", mb: 5)
+make("ohne/node_modules/x", mb: 5)
+make(".vscode/e/package.json"); make(".vscode/e/node_modules/x", mb: 5)
+make("rust/Cargo.toml"); make("rust/target/x", mb: 4)
+make("py/.venv/pyvenv.cfg"); make("py/.venv/x", mb: 3)
+make("Library/Caches/Foo/x", mb: 6); make("Library/Caches/com.apple.x/x", mb: 6)
+make("Library/Application Support/Autodesk/webdeploy/x", mb: 7)
+let support = "Library/Application Support/"
+make(support + "Weg Software/x", mb: 3); make(support + "Weg Software/tief/y", mb: 2)
+var old = [timeval(tv_sec: 1_800_000_000, tv_usec: 0), timeval(tv_sec: 1_577_880_000, tv_usec: 0)]
+for name in ["x", "tief/y"] { utimes(home + "/" + support + "Weg Software/" + name, &old) }
+make(support + "Da/x", mb: 3); make(support + "AddressBook/x", mb: 3); make(support + "com.apple.y/x", mb: 3)
+make("i.dmg", mb: 8); try! files.linkItem(atPath: home + "/i.dmg", toPath: home + "/j.dmg")
+make(".Trash/x", mb: 2); make("klein/a"); make("klein/b")
+make("Documents/x"); chmod(home + "/Documents", 0)
+symlink("/", home + "/link")
+
+let result = try scan(home)
+let apps = InstalledApps(names: ["Da", "UltiMaker Cura", "Music"], identifiers: ["com.jetbrains.pycharm", "app.x.Y"])
+let rules = Rules(home: home, minSize: MB, installed: apps)
+let found = rules.suggestions(for: result.root)
+let paths = Set(found.map { relative($0.path, to: home)! })
+let installer = paths.contains("i.dmg") ? "i.dmg" : "j.dmg"
+check("genau die erwarteten Vorschläge", paths == ["proj ü/node_modules", "rust/target", "py/.venv",
+      "Library/Caches/Foo", "Library/Application Support/Autodesk/webdeploy", installer, ".Trash",
+      support + "Weg Software", support + "Da"])
+check("Reste erkannt", Set(found.filter(\.leftover).map(\.title)) == ["Weg Software"])
+check("App-Daten nie sicher", !found.contains { $0.category == .appData && $0.safe })
+check("App-Zuordnung", ["cura", "JetBrains", "app.x.Y", "Da"].allSatisfy(apps.matches)
+      && !["Sidify Music Converter", "WavePad", "HitPaw Software"].contains(where: apps.matches))
+check("Stufen", Set(found.filter(\.safe).map(\.title)) == ["node_modules", "Rust-Build", "Foo"])
+let sum = 5 + 5 + 5 + 4 + 3 + 6 + 6 + 7 + 8 + 2 + 5 + 3 + 3 + 3
+check("Hardlink und Symlink zählen nicht mit", result.root.size / MB == Int64(sum))
+check("gesperrter Ordner gemeldet", rules.blockedFolders(in: result.root) == ["~/Documents"])
+check("falscher Ordner wirft Fehler", (try? scan("/gibtsnicht")) == nil)
+check("Abbruch", { do { _ = try scan("/usr", isCancelled: { true }); return false } catch { return true } }())
+
+let question = textForAI(found.first { $0.title == "Weg Software" }!.node, home: home, installed: apps, hint: "Test")
+check("KI-Text nennt Änderungsdatum", question.contains("Zuletzt geändert (nur größere Dateien): 2020-01-01"))
+check("KI-Text", question.contains("Pfad: ~/\(support)Weg Software\n") && question.contains("keine gefunden")
+      && question.contains("- tief/") && question.contains("  - y:") && !question.contains(home))
+
+// Freie Auswahl: gesperrte und erlaubte Orte
+let locked = ["/", "/System/x", "/Library/x/y", "/usr/local/x", "/private/var/x", "/Users", "/Users/andere/x", "/Applications",
+              "/Applications/A.app/Contents", "/Volumes/Platte", home, home + "/Documents", home + "/Library",
+              home + "/Library/Caches", home + "/Library/Keychains/x", home + "/Library/Mobile Documents/x",
+              home + "/Library/Preferences/x", home + "/Library/Application Support/AddressBook",
+              home + "/Library/Containers/com.apple.mail/Data", home + "/.ssh/id", home + "/.Trash/x"]
+let allowed = ["/Applications/A.app", "/Volumes/Platte/x", "/Users/Shared/x", home + "/Documents/x", home + "/projekt",
+               home + "/Library/Application Support/Weg", home + "/Library/Caches/Foo/tief"]
+check("gesperrte Orte: " + locked.filter { protectionReason($0, home: home) == nil }.joined(separator: ", "),
+      locked.allSatisfy { protectionReason($0, home: home) != nil })
+check("erlaubte Orte: " + allowed.filter { protectionReason($0, home: home) != nil }.joined(separator: ", "),
+      allowed.allSatisfy { protectionReason($0, home: home) == nil })
+
+func own(_ node: Node) -> Suggestion {
+    Suggestion(node: node, path: node.path, category: .own, safe: false, title: node.name, hint: "")
+}
+func child(_ node: Node, _ name: String) -> Node { node.children.first { $0.name == name }! }
+let project = child(result.root, "ohne"), inner = child(project, "node_modules")
+var selection = Selection()
+selection.set(own(inner), true); selection.set(own(project), true)
+check("äußerer Ordner ersetzt inneren", selection.count == 1 && selection.size == project.size && selection.covers(inner.path))
+selection.set(own(inner), true)
+check("innerer zählt nicht doppelt", selection.count == 1)
+selection.set(own(child(result.root, "py")), true); selection.set(own(project), false)
+check("abwählen", selection.count == 1 && !selection.contains(project.path))
+check("ähnlicher Name ist nicht enthalten", !selection.covers(home + "/pyx"))
+
+let small = child(result.root, "klein"), smallSize = small.size
+expandSmallFiles(small.children.first { $0.kind == .smallFiles }!)
+check("kleine Dateien einzeln", Set(small.children.map(\.name)) == ["a", "b"] && small.size == smallSize)
+
+// Sortierung
+func file(_ name: String, _ size: Int64) -> Node { Node(name: name, kind: .file, parent: nil, size: size) }
+let sample = [file("b2.txt", 5), file("b10.txt", 9), file("Äpfel.jpg", 1), Node(name: "3 kleine Dateien", kind: .smallFiles, parent: nil, size: 7)]
+var info: [Node.ID: Details] = [:]
+info[sample[0].id] = Details(kind: "Text", app: "TextEdit", opened: Date(timeIntervalSince1970: 1), added: Date(timeIntervalSince1970: 3),
+                             modified: Date(timeIntervalSince1970: 2), created: Date(timeIntervalSince1970: 9), tags: ["Rot"])
+info[sample[1].id] = Details(kind: "Bild", app: "Preview", opened: Date(timeIntervalSince1970: 2), added: Date(timeIntervalSince1970: 1),
+                             modified: Date(timeIntervalSince1970: 3), created: Date(timeIntervalSince1970: 8), tags: ["Blau"])
+func order(_ mode: SortMode, _ ascending: Bool) -> [String] {
+    sortNodes(sample, by: mode, ascending: ascending, details: info).map { String($0.name.prefix(3)) }
+}
+check("Name wie im Finder", order(.name, true) == ["Äpf", "b2.", "b10", "3 k"])
+check("Name absteigend", order(.name, false) == ["b10", "b2.", "Äpf", "3 k"])
+check("Größe", order(.size, false) == ["b10", "3 k", "b2.", "Äpf"])
+check("Name rückwärts gelesen", order(.reversedName, true).first == "Äpf"
+      && sortNodes([file("xa", 1), file("ab", 1), file("ca", 1)], by: .reversedName, ascending: true, details: [:]).map(\.name) == ["ca", "xa", "ab"])
+check("Art, Programm, Tags", order(.kind, true).prefix(2) == ["b10", "b2."] && order(.app, true).prefix(2) == ["b10", "b2."]
+      && order(.tags, true).prefix(2) == ["b10", "b2."])
+check("Datumsangaben", order(.opened, false).first == "b10" && order(.added, false).first == "b2."
+      && order(.modified, false).first == "b10" && order(.created, false).first == "b2.")
+check("ohne Wert immer am Ende", order(.modified, true).suffix(2) == ["3 k", "Äpf"] && order(.modified, false).suffix(2) == ["3 k", "Äpf"])
+let loadedDetails = Details.load(home + "/i.dmg", isFolder: false)
+check("Angaben geladen", loadedDetails.kind != nil && loadedDetails.modified != nil && loadedDetails.created != nil && loadedDetails.added != nil)
+
+func item(_ path: String) -> Suggestion { found.first { $0.path == home + "/" + path }! }
+/// Ersatz-Papierkorb, damit der echte sauber bleibt.
+func fakeTrash(_ path: String) throws {
+    try files.moveItem(atPath: path, toPath: base + "/weg-" + UUID().uuidString)
+}
+func refused(_ name: String, _ item: Suggestion, _ reason: String) {
+    do { try moveToTrash(item, home: home, using: fakeTrash); check(name, false) }
+    catch { check(name, error.localizedDescription.contains(reason)) }
+}
+refused("Papierkorb selbst gesperrt", item(".Trash"), "im Finder")
+for path in [home, base, "/", "/Users"] {
+    refused("geschützt: \((path as NSString).lastPathComponent)",
+            Suggestion(node: result.root, path: path, category: .caches, safe: true, title: "", hint: ""), "geschützt")
+}
+
+refused("eigene Auswahl: Standardordner", own(child(result.root, "Documents")), "Standardordner")
+let ownItem = own(project)
+let sizeBefore = result.root.size
+try moveToTrash(ownItem, home: home, using: fakeTrash)
+removeFromTree(project)
+check("eigener Ordner verschoben", !exists("ohne") && result.root.size == sizeBefore - ownItem.size)
+make("ohne/node_modules/x", mb: 1)
+
+let before = result.root.size
+let node = item("proj ü/node_modules")
+try moveToTrash(node, home: home, using: fakeTrash)
+removeFromTree(node.node)
+check("verschoben", !exists("proj ü/node_modules") && exists("proj ü/package.json"))
+check("Baum angepasst", result.root.size == before - node.size)
+refused("schon weg", node, "Nicht mehr vorhanden")
+
+try files.moveItem(atPath: home + "/py/.venv", toPath: base + "/venv")
+try files.createSymbolicLink(atPath: home + "/py/.venv", withDestinationPath: home + "/ohne")
+refused("Symlink untergeschoben", item("py/.venv"), "woanders")
+check("Ziel des Symlinks unberührt", exists("ohne/node_modules/x"))
+
+// Läuft gerade: dieses Testprogramm kopieren und aus dem Ordner starten.
+try files.copyItem(atPath: resolved(CommandLine.arguments[0])!, toPath: home + "/rust/target/lauf")
+let process = Process()
+process.executableURL = URL(fileURLWithPath: home + "/rust/target/lauf")
+process.environment = ["NUR_WARTEN": "1"]
+try process.run()
+usleep(400_000)
+refused("läuft gerade", item("rust/target"), "Läuft gerade")
+process.terminate()
+
+// Andere Benutzer, nachgestellt in einem eigenen Ordner
+let users = base + "/Users"
+func put(_ path: String, _ mb: Int = 1) {
+    let full = users + "/" + path
+    try! files.createDirectory(atPath: (full as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    files.createFile(atPath: full, contents: Data(repeating: 1, count: mb * Int(MB)))
+}
+func there(_ path: String) -> Bool { files.fileExists(atPath: users + "/" + path) }
+put("ich/a"); put("Shared/a"); put("gast/Movies/Film 'ü\" $(x).mov", 3); put("gast/Movies/b.mov"); put("gast/alt/tief/x", 2)
+put("gast/klein/k", 0); put("gast/.ssh/id"); put("gast/Library/Keychains/k"); put("gast/.Trash/b.mov"); put("zwei/x")
+try files.createSymbolicLink(atPath: users + "/link", withDestinationPath: home)
+check("andere Benutzer", otherUsers(home: users + "/ich", users: users) == ["gast", "zwei"])
+check("eigener Ordner zählt nicht", otherUser(of: users + "/ich/a", home: users + "/ich", users: users) == nil
+      && otherUser(of: users + "/Shared/a", home: users + "/ich", users: users) == nil
+      && otherUser(of: users + "/ich2/a", home: users + "/ich", users: users) == "ich2")
+
+let tree = try scan(users).root
+let sent = try JSONEncoder().encode(adminScan(["gast", "zwei"], users: users))
+let received = try JSONDecoder().decode(AdminScan.self, from: sent)
+let oldSize = tree.size
+let oldCount = tree.children.count
+let gast = tree.children.first { $0.name == "gast" }!
+removeFromTree(gast.children.first { $0.name == "Movies" }!)      // als wäre es vorher nicht lesbar gewesen
+graft(received, into: tree)
+check("Scan eingesetzt", tree.size == oldSize && tree.children.count == oldCount
+      && findNode(users + "/gast/alt/tief/x", in: tree)?.size == 2 * MB)
+check("Symlink als Benutzer abgelehnt", (try? adminScan(["link"], users: users)) == nil && (try? adminScan(["../x"], users: users)) == nil)
+
+func adminItem(_ path: String) -> AdminItem {
+    let node = findNode(users + "/" + path, in: tree)
+    return AdminItem(path: users + "/" + path, inode: node?.inode ?? 0, isFolder: node?.kind == .folder)
+}
+let film = "gast/Movies/Film 'ü\" $(x).mov"
+let answers = try adminTrashAll([adminItem(film), adminItem("gast/Movies/b.mov"), adminItem("gast/Movies"), adminItem("gast"),
+                                 adminItem("gast/.ssh"), adminItem("gast/Library/Keychains"), adminItem("gast/.Trash/b.mov"),
+                                 AdminItem(path: users + "/gast/alt/../Movies/b.mov", inode: 1, isFolder: false),
+                                 AdminItem(path: users + "/Shared/a", inode: 1, isFolder: false),
+                                 AdminItem(path: "/etc/hosts", inode: 1, isFolder: false)], users: users)
+check("fremde Datei im Papierkorb des Besitzers", answers[0] == "" && !there(film) && there("gast/.Trash/Film 'ü\" $(x).mov"))
+check("Papierkorb überschreibt nichts", answers[1] == "" && there("gast/.Trash/b.mov") && there("gast/.Trash/b 2.mov"))
+check("Geschütztes bleibt", zip(answers[2...], ["Standardordner", "geschützt", "Schlüssel", "Wichtige Daten", "Papierkorb", "geschützt", "geschützt", "geschützt"]).allSatisfy { $0.contains($1) } && there("gast/.ssh/id") && there("gast/Library/Keychains/k") && there("Shared/a"))
+
+let deep = adminItem("gast/alt/tief")
+try files.moveItem(atPath: users + "/gast/alt", toPath: users + "/gast/neu")
+try files.createSymbolicLink(atPath: users + "/gast/alt", withDestinationPath: users + "/gast/neu")
+check("Symlink im Pfad abgelehnt", try adminTrashAll([deep], users: users)[0].contains("woanders") && there("gast/neu/tief/x"))
+let swapped = adminItem("zwei/x")
+try files.moveItem(atPath: users + "/zwei/x", toPath: users + "/zwei/y"); put("zwei/x")
+check("ausgetauschte Datei abgelehnt", try adminTrashAll([swapped], users: users)[0].contains("verändert") && there("zwei/x"))
+put("zwei/z"); let fresh = try scan(users + "/zwei").root.children.first { $0.name == "z" }!
+check("Papierkorb wird angelegt", try adminTrashAll([AdminItem(path: users + "/zwei/z", inode: fresh.inode, isFolder: false)], users: users) == [""]
+      && there("zwei/.Trash/z"))
+
+// Weg über osascript, hier ohne Admin-Rechte
+let odd = "a 'b' \"c\" $(x) ü\\ \n\u{2028}ende"
+let sentArguments = try runAsAdmin(["/usr/bin/printf", "%s", odd], prompt: "", admin: false)
+check("Argumente kommen vollständig an", String(decoding: sentArguments, as: UTF8.self) == odd + "\n")
+let rows = AdminScan(rows: (0..<300_000).map { ScanRow(n: "Datei ü \($0)", p: -1, k: 1, s: 1, i: 1, u: 1.5, c: 2, x: false) })
+try JSONEncoder().encode(rows).write(to: URL(fileURLWithPath: base + "/gross"))
+let bigStart = Date()
+let big = try JSONDecoder().decode(AdminScan.self, from: runAsAdmin(["/bin/cat", base + "/gross"], prompt: "", admin: false))
+check("300.000 Einträge übertragen", big.rows.count == 300_000 && big.rows.last?.n == "Datei ü 299999")
+print("        Dauer: \(Date().timeIntervalSince(bigStart)) s")
+
+chmod(home + "/Documents", 0o700)
+try files.removeItem(atPath: base)
+print(failures == 0 ? "Alle Tests bestanden" : "\(failures) Fehler")
+exit(failures == 0 ? 0 : 1)
