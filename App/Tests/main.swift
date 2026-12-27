@@ -63,6 +63,15 @@ check("KI-Text nennt Änderungsdatum", question.contains("Zuletzt geändert (nur
 check("KI-Text", question.contains("Pfad: ~/\(support)Weg Software\n") && question.contains("keine gefunden")
       && question.contains("- tief/") && question.contains("  - y:") && !question.contains(home))
 
+let advice = overviewForAI(result.root, suggestions: found, disk: (free: 10 * MB, total: 100 * MB), unreadable: 1, home: home)
+check("KI-Übersicht nennt alle Vorschläge", found.allSatisfy { advice.contains("| ~/\(relative($0.path, to: home)!) |") })
+check("KI-Übersicht", advice.contains("frei von") && advice.contains("Nicht lesbar") && advice.contains("zuletzt geändert 2020-01-01")
+      && advice.contains("Rest einer gelöschten App") && advice.contains("node_modules/: ") && advice.contains("(siehe Vorschläge)")
+      && !advice.contains(home))
+let short = overviewForAI(result.root, suggestions: found, disk: nil, unreadable: 0, home: home, maxSuggestions: 2, maxFolders: 3)
+check("KI-Übersicht bleibt kurz", short.contains("und \(found.count - 2) kleinere") && !short.contains("SSD:")
+      && short.components(separatedBy: "darin):")[1].components(separatedBy: "\n\n")[0].components(separatedBy: "- ").count == 4)
+
 // Freie Auswahl: gesperrte und erlaubte Orte
 let locked = ["/", "/System/x", "/Library/x/y", "/usr/local/x", "/private/var/x", "/Users", "/Users/andere/x", "/Applications",
               "/Applications/A.app/Contents", "/Volumes/Platte", home, home + "/Documents", home + "/Library",

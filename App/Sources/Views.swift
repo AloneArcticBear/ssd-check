@@ -144,6 +144,7 @@ struct OverviewPage: View {
                     SummaryCard(title: "Erst prüfen", size: model.checkSize, color: .orange,
                                 text: "Könntest du noch brauchen")
                 }
+                AdviceCard()
                 if !model.blocked.isEmpty || model.unreadable > 0 { AccessHint() }
                 if model.categories.isEmpty {
                     Text("Keine Vorschläge gefunden.").foregroundStyle(.secondary)
@@ -188,6 +189,29 @@ struct SummaryCard: View {
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
+/// Kopiert die ganze Übersicht als fertige Frage für eine KI.
+struct AdviceCard: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let copied = model.root != nil && model.copiedNode == model.root?.id
+        HStack(spacing: 10) {
+            Image(systemName: "sparkles").foregroundStyle(.tint)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Von einer KI beraten lassen").bold()
+                Text("Kopiert Vorschläge und größte Ordner als fertige Frage, zum Einfügen in Claude oder eine andere KI. Enthält Namen und Größen, keine Inhalte.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Button { model.copyOverviewForAI() } label: {
+                Label(copied ? "Kopiert" : "Alles für KI kopieren", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 

@@ -12,6 +12,7 @@ Gelöscht wird nichts direkt: Angekreuztes kommt nach einer Rückfrage in den Pa
 - Sortieren nach allen Kriterien des Finders und nach dem rückwärts gelesenen Namen
 - Vorschau mit der Leertaste
 - „Für KI kopieren“: Infos zu einem Ordner kopieren und eine KI fragen, ob man ihn noch braucht
+- „Alles für KI kopieren“: Vorschläge und größte Ordner als fertige Frage kopieren und sich beraten lassen
 - Andere Benutzer mit Admin-Passwort scannen und aufräumen, mit eigener Rückfrage für jeden Eintrag
 
 ## Bauen

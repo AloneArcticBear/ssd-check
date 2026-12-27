@@ -299,9 +299,18 @@ final class AppModel: ObservableObject {
     }
 
     func copyForAI(_ node: Node, hint: String? = nil) {
+        copy(textForAI(node, home: home, installed: installed, hint: hint), for: node)
+    }
+
+    /// Alles auf einmal: SSD, Vorschläge und größte Ordner.
+    func copyOverviewForAI() {
+        guard let root else { return }
+        copy(overviewForAI(root, suggestions: suggestions, disk: disk, unreadable: unreadable, home: home), for: root)
+    }
+
+    private func copy(_ text: String, for node: Node) {
         NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(textForAI(node, home: home, installed: installed, hint: hint),
-                                       forType: .string)
+        NSPasteboard.general.setString(text, forType: .string)
         // Kurz "Kopiert" anzeigen.
         copiedNode = node.id
         Task {
