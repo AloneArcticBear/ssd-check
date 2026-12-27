@@ -53,6 +53,13 @@ final class AppModel: ObservableObject {
     @Published var confirming = false
     @Published var busyText = ""
     @Published var scannedUsers: Set<String> = []   // andere Benutzer, mit Admin-Rechten gescannt
+    @Published var unlocking: Suggestion?   // gesperrter Eintrag, für den gerade die Warnungen laufen
+    @Published var unlockStep = 1
+    var unlocked: [String: String] = [:]    // freigeschalteter Pfad und Grund der Sperre, gilt nur solange angekreuzt
+    @Published var openTrash: Node?         // Papierkorb eines anderen Benutzers, zum Leeren geöffnet
+    @Published var trashChoice: Set<Node.ID> = []
+    @Published var confirmingTrash = false
+    var trashUser: String?
     @Published var askingOwn = false
     @Published var questions: [Suggestion] = []
     @Published var questionCount = 0
@@ -195,6 +202,7 @@ final class AppModel: ObservableObject {
                     self.suggestions = suggestions
                     self.blocked = blocked
                     self.marked.clear()
+                    self.unlocked = [:]
                     self.page = .overview
                     self.phase = .ready
                     if let other { self.scanOtherUsers(thenOpen: other) }
@@ -238,8 +246,10 @@ final class AppModel: ObservableObject {
     /// Grund, warum man etwas nicht ankreuzen kann, sonst nil.
     func lockReason(_ item: Suggestion) -> String? {
         if item.node.kind == .smallFiles { return t("Erst öffnen, dann einzeln auswählen.") }
+        if isUnlocked(item.path) { return nil }
         if marked.covers(item.path) { return t("Der übergeordnete Ordner ist schon ausgewählt.") }
         if let user = otherUser(of: item.path, home: home) {
+            if isInOtherTrash(item.path, home: home) { return t("Zum Löschen links „Papierkorb von …“ anklicken.") }
             return scannedUsers.contains(user) ? otherProtection(item.path, user: user)
                 : t("Gehört „%1“. Erst links „Andere Benutzer scannen“ anklicken.", user)
         }
@@ -274,8 +284,9 @@ final class AppModel: ObservableObject {
             let others = items.filter { otherUser(of: $0.path, home: home) != nil }
             for item in items where otherUser(of: item.path, home: home) == nil {
                 busyText = t("Verschiebe %1 …", item.title)
+                let free = isUnlocked(item.path)
                 let error = await Task.detached { () -> Error? in
-                    do { try moveToTrash(item, home: home); return nil } catch { return error }
+                    do { try moveToTrash(item, home: home, unlocked: free); return nil } catch { return error }
                 }.value
                 if let error {
                     if isPermissionProblem(error) { locked.append(item.path) }
@@ -307,7 +318,7 @@ final class AppModel: ObservableObject {
     }
 
     /// Wurde der geöffnete Ordner selbst verschoben, zurück zum obersten Ordner.
-    private func showParentIfGone() {
+    func showParentIfGone() {
         var node = folder
         while let current = node, current !== root {
             guard let parent = current.parent, parent.children.contains(where: { $0 === current }) else {
@@ -379,6 +390,17 @@ final class AppModel: ObservableObject {
     func chooseLanguage(_ code: String?) {
         objectWillChange.send()
         Language.choose(code)
+    }
+
+    /// macOS lässt nur Apps mit Festplattenvollzugriff diese Datei lesen. Es erscheint keine Rückfrage.
+    var hasFullAccess: Bool {
+        let file = Darwin.open(home + "/Library/Application Support/com.apple.TCC/TCC.db", O_RDONLY | O_CLOEXEC)
+        if file >= 0 { close(file) }
+        return file >= 0
+    }
+
+    func openDiskUtility() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/Utilities/Disk Utility.app"))
     }
 
     func openPrivacySettings() {

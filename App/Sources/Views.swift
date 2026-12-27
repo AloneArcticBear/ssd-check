@@ -164,6 +164,18 @@ struct ResultView: View {
                         Button { model.scanOtherUsers() } label: { Label(t("Andere Benutzer scannen"), systemImage: "person.2") }
                             .buttonStyle(.plain)
                             .help(t("Fragt nach deinem Admin-Passwort und liest die Ordner anderer Benutzer"))
+                        ForEach(model.scannedUsers.sorted(), id: \.self) { user in
+                            if let trash = model.trashFolder(of: user) {
+                                Button { model.showTrash(of: user) } label: {
+                                    HStack {
+                                        Label(t("Papierkorb von „%1“", user), systemImage: "trash").lineLimit(1)
+                                        Spacer()
+                                        Text(formatted(trash.size)).font(.caption).foregroundStyle(.secondary)
+                                    }
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
                     }
                 }
             }
@@ -190,6 +202,8 @@ struct ResultView: View {
         }
         .quickLookPreview(Binding(get: { model.listing ? nil : model.preview }, set: { if !model.listing { model.preview = $0 } }))
         .sheet(isPresented: $model.listing, onDismiss: { model.listingClosed() }) { ListSheet() }
+        .sheet(item: $model.unlocking) { UnlockSheet(item: $0) }
+        .sheet(item: $model.openTrash) { EmptyTrashSheet(trash: $0) }
         .sheet(isPresented: $model.confirming) {
             if !model.askingOwn, let item = model.questions.first { OtherUserQuestion(item: item) } else { ConfirmSheet() }
         }
@@ -308,6 +322,7 @@ struct MissingCard: View {
     let missing: Int64
 
     var body: some View {
+        let access = model.hasFullAccess
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: "questionmark.circle.fill").foregroundStyle(.red)
             VStack(alignment: .leading, spacing: 3) {
@@ -316,15 +331,24 @@ struct MissingCard: View {
                     Text(t("Gefunden: %1 von %2. macOS selbst belegt zusätzlich %3.", formatted(max(0, space.dataUsed - missing)),
                            formatted(space.dataUsed), formatted(space.system)))
                 }
-                Text(t("Meist sind es gesperrte Ordner. Gib der App Festplattenvollzugriff, starte sie neu und scanne noch einmal."))
+                if !access { Text(t("Meist sind es gesperrte Ordner. Gib der App Festplattenvollzugriff, starte sie neu und scanne noch einmal.")) }
                 if model.usersNode != nil, !Set(otherUsers(home: model.home)).isSubset(of: model.scannedUsers) {
                     Text(t("Auch andere Benutzer sind noch nicht gescannt. Das geht links in der Seitenleiste."))
                 }
-                Text(t("Bleibt danach viel übrig, können es Schnappschüsse von Time Machine sein. Die zeigt das Festplattendienstprogramm."))
+                if access {
+                    Text(t("Oft sind es Schnappschüsse von Time Machine. Sie behalten, was du zuletzt gelöscht hast, und verschwinden meist nach etwa einem Tag. Das Festplattendienstprogramm zeigt sie."))
+                    Text(t("Der Rest sind gesperrte Ordner von macOS. Das ist normal."))
+                } else {
+                    Text(t("Bleibt danach viel übrig, können es Schnappschüsse von Time Machine sein. Die zeigt das Festplattendienstprogramm."))
+                }
             }
             .font(.callout)
             Spacer()
-            Button(t("Einstellungen öffnen")) { model.openPrivacySettings() }
+            if access {
+                Button(t("Festplattendienstprogramm öffnen")) { model.openDiskUtility() }
+            } else {
+                Button(t("Einstellungen öffnen")) { model.openPrivacySettings() }
+            }
         }
         .padding(12)
         .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
@@ -358,17 +382,19 @@ struct AccessHint: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
+        let access = model.hasFullAccess
         HStack(spacing: 10) {
             Image(systemName: "lock").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
                 if !model.blocked.isEmpty {
                     Text(t("Kein Zugriff, fehlt hier: %1", model.blocked.joined(separator: ", "))).bold()
                 }
-                Text(t("%1 Ordner und Dateien waren nicht lesbar. Mit Festplattenvollzugriff wird der Scan vollständiger.", model.unreadable))
+                Text(access ? t("%1 Ordner und Dateien blieben gesperrt. Meist gehören sie macOS oder anderen Benutzern.", model.unreadable)
+                     : t("%1 Ordner und Dateien waren nicht lesbar. Mit Festplattenvollzugriff wird der Scan vollständiger.", model.unreadable))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            Button(t("Einstellungen öffnen")) { model.openPrivacySettings() }
+            if !access { Button(t("Einstellungen öffnen")) { model.openPrivacySettings() } }
         }
         .padding(12)
         .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
@@ -397,11 +423,19 @@ struct MarkBox: View {
 
     var body: some View {
         let reason = model.lockReason(item)
-        Toggle(item.title, isOn: Binding(
-            get: { model.marked.contains(item.path) || model.marked.covers(item.path) },
-            set: { model.setMarked(item, $0) }))
-            .toggleStyle(.checkbox).labelsHidden().disabled(reason != nil)
-            .help(reason ?? t("Zum Löschen auswählen"))
+        if let reason, model.canUnlock(item) {
+            Button { model.startUnlock(item) } label: {
+                Image(systemName: "lock.fill").font(.caption).frame(width: 16, height: 16).contentShape(Rectangle())
+            }
+            .buttonStyle(.borderless).accessibilityLabel(t("%1 freischalten", item.title))
+            .help(t("%1 Zum Freischalten anklicken.", reason))
+        } else {
+            Toggle(item.title, isOn: Binding(
+                get: { model.marked.contains(item.path) || model.marked.covers(item.path) },
+                set: { model.setMarked(item, $0) }))
+                .toggleStyle(.checkbox).labelsHidden().disabled(reason != nil)
+                .help(reason ?? t("Zum Löschen auswählen"))
+        }
     }
 }
 
@@ -508,6 +542,9 @@ struct ConfirmSheet: View {
                     VStack(alignment: .leading) {
                         Text(item.title)
                         Text(item.hint).font(.caption).foregroundStyle(.secondary)
+                        if let reason = model.unlocked[item.path] {
+                            Text(t("Von dir freigeschaltet. Grund der Sperre: %1", reason)).font(.caption).foregroundStyle(.red)
+                        }
                         Text(model.shortPath(item.path)).font(.caption).foregroundStyle(.tertiary)
                     }
                     Spacer()

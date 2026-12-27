@@ -85,6 +85,17 @@ func graft(_ scan: AdminScan, into usersNode: Node) {
     usersNode.children.sort { $0.size > $1.size }
 }
 
+/// Gesperrte Ordner in einem Teilbaum.
+func unreadableFolders(in node: Node) -> Int {
+    var count = 0
+    var open = [node]
+    while let current = open.popLast() {
+        if current.unreadable { count += 1 }
+        open += current.children
+    }
+    return count
+}
+
 func findNode(_ path: String, in root: Node) -> Node? {
     guard let rest = relative(path, to: root.path) else { return nil }
     var node = root
@@ -99,6 +110,7 @@ func findNode(_ path: String, in root: Node) -> Node? {
 
 struct AdminItem: Codable {
     var path: String, inode: UInt64, isFolder: Bool
+    var unlocked: Bool? = nil       // nach mehreren Warnungen freigeschaltet
 }
 
 /// Verschiebt einen Eintrag in den Papierkorb seines Besitzers. Jeder Ordner wird einzeln
@@ -107,7 +119,8 @@ func adminTrash(_ item: AdminItem, users: String = usersFolder, programs: [Strin
     let parts = (relative(item.path, to: users) ?? "").components(separatedBy: "/")
     guard parts.count >= 2, !parts.contains(where: { ["", ".", ".."].contains($0) }),
           let user = otherUser(of: item.path, home: nil, users: users) else { throw TrashProblem(t("Dieser Ordner ist geschützt.")) }
-    if let reason = otherProtection(item.path, user: user, users: users) { throw TrashProblem(reason) }
+    if let reason = otherProtection(item.path, user: user, users: users),
+       item.unlocked != true || isHardLocked(item.path, home: users + "/" + user) { throw TrashProblem(reason) }
     if programs.contains(where: { $0 == item.path || $0.hasPrefix(item.path + "/") }) {
         throw TrashProblem(t("Läuft gerade. Erst beenden."))
     }
@@ -210,12 +223,13 @@ func adminCommand(_ arguments: [String]) throws -> Data? {
     guard arguments.count >= 3 else { return nil }
     switch arguments[1] {
     case "--admin-scan": return try JSONEncoder().encode(adminScan(Array(arguments[2...])))
-    case "--admin-trash":
+    case "--admin-trash", "--admin-empty-trash":
         // Als Admin kennt macOS die Sprache des Benutzers nicht, deshalb kommt sie mit.
         if arguments.count > 3 { Language.load(arguments[3], from: Bundle.main.resourcePath ?? "") }
         // Base64, weil macOS Umlaute in Argumenten sonst umschreibt.
         guard let list = Data(base64Encoded: arguments[2]) else { throw TrashProblem(t("Unlesbare Liste.")) }
-        return try JSONEncoder().encode(adminTrashAll(JSONDecoder().decode([AdminItem].self, from: list)))
+        let items = try JSONDecoder().decode([AdminItem].self, from: list)
+        return try JSONEncoder().encode(arguments[1] == "--admin-trash" ? adminTrashAll(items) : adminEmptyTrashAll(items))
     default: return nil
     }
 }

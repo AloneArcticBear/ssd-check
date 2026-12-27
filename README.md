@@ -2,10 +2,11 @@
 # SSD-Check
 
 Eine Mac-App, die zeigt, was auf der SSD Platz belegt, und Vorschläge zum Aufräumen macht.
-Gelöscht wird nichts direkt: Angekreuztes kommt nach einer Rückfrage in den Papierkorb.
+Angekreuztes kommt nach einer Rückfrage in den Papierkorb. Endgültig gelöscht wird nur, was du im Papierkorb eines anderen Benutzers auswählst und bestätigst.
 
 ## Was sie kann
 
+- Gesperrte Ordner lassen sich nach drei Warnungen freischalten, macOS selbst und ganze Benutzerordner nicht
 - Ganzen Mac, einzelne Ordner, andere Benutzer oder Laufwerke scannen
 - Zeigt, wie viel belegter Platz im Scan fehlt und woran das liegen kann
 - Vorschläge nach Kategorien, getrennt in „sicher“ und „erst prüfen“: Caches, Entwicklung, App-Daten, alte Installer und mehr

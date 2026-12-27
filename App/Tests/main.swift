@@ -150,6 +150,16 @@ check("gesperrte Orte: " + locked.filter { protectionReason($0, home: home) == n
       locked.allSatisfy { protectionReason($0, home: home) != nil })
 check("erlaubte Orte: " + allowed.filter { protectionReason($0, home: home) != nil }.joined(separator: ", "),
       allowed.allSatisfy { protectionReason($0, home: home) == nil })
+let never = ["/", "/System/Library", "/usr", "/usr/bin/x", "/private/var/db", "/Library", "/Library/Keychains/x", "/Library/Application Support",
+             "/Library/Application Support/com.apple.TCC", "/Users", "/Volumes/X", "/opt", "/usr/local", "/Applications", "/neu/x", home, home + "/Library",
+             home + "/library/keychains/x", home + "/Library/Preferences", home + "/Library/Mobile Documents", home + "/Documents", home + "/.Trash/x",
+             home + "/Library/Mail/../Keychains"]
+let unlockable = ["/usr/local/texlive", "/opt/homebrew", "/Library/Application Support/Blackmagic Design", "/Applications/TeX/x.app",
+                  home + "/.ssh", home + "/Library/Messages", home + "/Library/Containers/com.apple.Safari", home + "/Library/Mobile Documents/x"]
+check("nie freischaltbar: " + never.filter { !isHardLocked($0, home: home) }.joined(separator: ", "), never.allSatisfy { isHardLocked($0, home: home) })
+check("freischaltbar: " + unlockable.filter { isHardLocked($0, home: home) || protectionReason($0, home: home) == nil }.joined(separator: ", "),
+      unlockable.allSatisfy { !isHardLocked($0, home: home) && protectionReason($0, home: home) != nil })
+check("Cloud erkannt", isInCloud(home + "/Library/Mobile Documents/x", home: home) && !isInCloud(home + "/Library/Mail", home: home))
 
 func own(_ node: Node) -> Suggestion {
     Suggestion(node: node, path: node.path, category: .own, safe: false, title: node.name, hint: "")
@@ -290,6 +300,11 @@ put("ich/a"); put("Shared/a"); put("gast/Movies/Film 'ü\" $(x).mov", 3); put("g
 put("gast/klein/k", 0); put("gast/.ssh/id"); put("gast/Library/Keychains/k"); put("gast/.Trash/b.mov"); put("zwei/x")
 put("gast/Library/Parallels/Downloads/w.iso")
 try files.createSymbolicLink(atPath: users + "/link", withDestinationPath: home)
+let lockedTree = Node(name: "a", kind: .folder, parent: nil)
+let lockedChild = Node(name: "b", kind: .folder, parent: lockedTree)
+lockedTree.children = [lockedChild, Node(name: "c", kind: .file, parent: lockedTree, size: 1)]
+lockedChild.unreadable = true
+check("gesperrte Ordner gezählt", unreadableFolders(in: lockedTree) == 1 && unreadableFolders(in: lockedTree.children[1]) == 0)
 check("andere Benutzer", otherUsers(home: users + "/ich", users: users) == ["gast", "zwei"])
 check("eigener Ordner zählt nicht", otherUser(of: users + "/ich/a", home: users + "/ich", users: users) == nil
       && otherUser(of: users + "/Shared/a", home: users + "/ich", users: users) == nil
@@ -334,6 +349,88 @@ check("ausgetauschte Datei abgelehnt", try adminTrashAll([swapped], users: users
 put("zwei/z"); let fresh = try scan(users + "/zwei").root.children.first { $0.name == "z" }!
 check("Papierkorb wird angelegt", try adminTrashAll([AdminItem(path: users + "/zwei/z", inode: fresh.inode, isFolder: false)], users: users) == [""]
       && there("zwei/.Trash/z"))
+for name in ["Messages", "Keychains"] {
+    try FileManager.default.createDirectory(atPath: users + "/zwei/Library/" + name, withIntermediateDirectories: true)
+}
+func lockedItem(_ name: String, _ unlocked: Bool) -> AdminItem {
+    var status = stat()
+    lstat(users + "/zwei/Library/" + name, &status)
+    return AdminItem(path: users + "/zwei/Library/" + name, inode: UInt64(status.st_ino), isFolder: true, unlocked: unlocked)
+}
+let unlockAnswers = try adminTrashAll([lockedItem("Messages", false), lockedItem("Keychains", true), lockedItem("Messages", true)], users: users)
+check("Freischalten bei anderen Benutzern", unlockAnswers.map(\.isEmpty) == [false, false, true])
+
+// Papierkorb eines anderen Benutzers endgültig leeren
+func trashItem(_ path: String) -> AdminItem {
+    var status = stat()
+    lstat(users + "/" + path, &status)
+    return AdminItem(path: users + "/" + path, inode: UInt64(status.st_ino), isFolder: status.st_mode & S_IFMT == S_IFDIR)
+}
+func empty(_ items: AdminItem...) throws -> [String] { try adminEmptyTrashAll(items, users: users) }
+let bin = "leer/.Trash/"
+for number in 0..<3000 { put(bin + "voll/viele/\(number)", 0) }
+for number in 0..<600 { put(bin + "voll/ordner/\(number)/x", 0) }
+put(bin + "voll/ü 'x' $(y)\n/z", 0); put(bin + "einzeln"); put(bin + "voll 2/x"); put(bin + "nachbar"); put("leer/ziel/x")
+try files.createSymbolicLink(atPath: users + "/" + bin + "voll/link", withDestinationPath: users + "/leer/ziel")
+try files.createSymbolicLink(atPath: users + "/" + bin + "link", withDestinationPath: users + "/leer/ziel")
+check("Papierkorb: Ordner und Datei gelöscht", try empty(trashItem(bin + "voll"), trashItem(bin + "einzeln")) == ["", ""]
+      && !there(bin + "voll") && !there(bin + "einzeln"))
+check("Papierkorb: Ziel eines Symlinks und Nachbarn bleiben", there("leer/ziel/x") && there(bin + "nachbar") && there(bin + "voll 2/x"))
+check("Papierkorb: nur der Link selbst gelöscht", try empty(trashItem(bin + "link")) == [""] && there("leer/ziel/x")
+      && Set(try files.contentsOfDirectory(atPath: users + "/" + bin)) == ["nachbar", "voll 2"])
+
+var wrong = trashItem(bin + "nachbar"); wrong.inode += 1
+var wrongType = trashItem(bin + "nachbar"); wrongType.isFolder = true
+check("Papierkorb: falscher Inode oder Typ", try empty(wrong, wrongType).allSatisfy { $0.contains("verändert") } && there(bin + "nachbar"))
+put(".versteckt/.Trash/x"); put("Shared/.Trash/x")
+let forbidden = ["leer/.Trash", bin, bin + ".", bin + "..", bin + "voll 2/x", bin + "/nachbar", bin + "nachbar/", "leer/ziel/x", "leer",
+                 "leer/ziel/../.Trash/nachbar", "./leer/.Trash/nachbar", "../Users/leer/.Trash/nachbar", "Shared/.Trash/x",
+                 ".versteckt/.Trash/x", bin + "voll 2/\u{301}x", bin + "nachbar\0x", ""]
+let refusals = try adminEmptyTrashAll(forbidden.map(trashItem) + [AdminItem(path: "/etc/hosts", inode: 1, isFolder: false)], users: users)
+check("Papierkorb: unerlaubte Pfade", refusals.allSatisfy { $0.contains("geschützt") }
+      && ["leer/ziel/x", bin + "nachbar", bin + "voll 2/x", "Shared/.Trash/x", ".versteckt/.Trash/x"].allSatisfy(there))
+check("isInOtherTrash", isInOtherTrash(users + "/" + bin + "nachbar", home: users + "/ich", users: users)
+      && isInOtherTrash(users + "/" + bin + "nachbar", home: nil, users: users)
+      && !isInOtherTrash(users + "/" + bin + "nachbar", home: users + "/leer", users: users)
+      && !forbidden.contains { isInOtherTrash(users + "/" + $0, home: users + "/ich", users: users) })
+
+put("falsch/echt/x")
+try files.createSymbolicLink(atPath: users + "/falsch/.Trash", withDestinationPath: users + "/falsch/echt")
+check("Papierkorb: .Trash als Symlink abgelehnt", try empty(trashItem("falsch/.Trash/x"))[0].contains("woanders") && there("falsch/echt/x"))
+try files.createSymbolicLink(atPath: users + "/verlinkt", withDestinationPath: users + "/leer")
+check("Papierkorb: Benutzerordner als Symlink abgelehnt", try empty(trashItem("verlinkt/.Trash/nachbar"))[0].contains("woanders") && there(bin + "nachbar"))
+for program in ["/voll 2/x", "/VOLL 2/x"] {
+    do {
+        try adminEmptyTrash(trashItem(bin + "voll 2"), users: users, programs: [users + "/leer/.Trash" + program])
+        check("Papierkorb: läuft gerade", false)
+    } catch { check("Papierkorb: läuft gerade", error.localizedDescription.contains("Läuft gerade") && there(bin + "voll 2/x")) }
+}
+
+put(bin + "fest/unten/zu"); put(bin + "zu")
+for path in ["fest/unten/zu", "zu"] { chflags(users + "/" + bin + path, UInt32(UF_IMMUTABLE)) }
+for number in 0..<20 { put(bin + "fest/unten/\(number)", 0); put(bin + "fest/\(number)", 0) }
+let stuck = try empty(trashItem(bin + "fest"), trashItem(bin + "zu"))
+let left = files.subpaths(atPath: users + "/" + bin + "fest")?.count ?? 0
+check("Papierkorb: gesperrte Datei gemeldet", stuck[0].contains("„zu“ ist gesperrt") && stuck[0].contains("Ein Teil") == (left < 42)
+      && stuck[1] == "„zu“ ist gesperrt." && there(bin + "fest/unten/zu") && there(bin + "zu"))
+for path in ["fest/unten/zu", "zu"] { chflags(users + "/" + bin + path, 0) }
+check("Papierkorb: nach dem Entsperren gelöscht", try empty(trashItem(bin + "fest"), trashItem(bin + "zu")) == ["", ""] && !there(bin + "fest"))
+
+// Tiefer als jeder erlaubte Pfad, dazu nur wenige offene Dateien erlaubt
+put(bin + "tief/x", 0)
+var level = open(users + "/" + bin + "tief", O_RDONLY)
+for _ in 0..<1000 {
+    mkdirat(level, "ordner", 0o700)
+    let next = openat(level, "ordner", O_RDONLY)
+    close(level); level = next
+}
+check("Papierkorb: tiefer Ordner angelegt", level >= 0)
+close(level)
+var limit = rlimit(); getrlimit(RLIMIT_NOFILE, &limit)
+var few = rlimit(rlim_cur: 40, rlim_max: limit.rlim_max); setrlimit(RLIMIT_NOFILE, &few)
+let deepAnswer = try empty(trashItem(bin + "tief"))
+setrlimit(RLIMIT_NOFILE, &limit)
+check("Papierkorb: sehr tiefer Ordner gelöscht" + deepAnswer[0], deepAnswer == [""] && !there(bin + "tief") && there(bin + "nachbar"))
 
 // Weg über osascript, hier ohne Admin-Rechte
 let odd = "a 'b' \"c\" $(x) ü\\ \n\u{2028}ende"
