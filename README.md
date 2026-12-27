@@ -4,6 +4,11 @@
 Eine Mac-App, die zeigt, was auf der SSD Platz belegt, und Vorschläge zum Aufräumen macht.
 Angekreuztes kommt nach einer Rückfrage in den Papierkorb. Endgültig gelöscht wird nur, was du im Papierkorb eines anderen Benutzers auswählst und bestätigst.
 
+## Herunterladen
+
+[Neueste Version laden](https://github.com/AloneArcticBear/ssd-check/releases/latest), für macOS 14 oder neuer auf Macs mit Apple-Chip.
+Die App ist nicht von Apple beglaubigt. Wie du sie trotzdem öffnest, steht im Release.
+
 ## Was sie kann
 
 - Gesperrte Ordner lassen sich nach drei Warnungen freischalten, macOS selbst und ganze Benutzerordner nicht
