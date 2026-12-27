@@ -43,3 +43,7 @@ python3 ssd_check.py
 - Benutzung auf eigene Gefahr. Schau dir vor dem Löschen an, was du angekreuzt hast, und habe ein Backup.
 - Das Scannen und Löschen bei anderen Benutzern ist neu und mit echten Admin-Rechten noch nicht getestet.
 - Der Code ist mit Hilfe von Claude entstanden.
+
+## Lizenz
+
+[MIT](LICENSE)
