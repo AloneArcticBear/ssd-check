@@ -69,6 +69,12 @@ func resolved(_ path: String) -> String? {
     return String(cString: real)
 }
 
+/// Sichtbare Laufwerke außer der eingebauten SSD.
+func externalDrives() -> [String] {
+    (FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: nil, options: .skipHiddenVolumes) ?? [])
+        .map(\.path).filter { $0.hasPrefix("/Volumes/") }.sorted()
+}
+
 struct ScanResult {
     let root: Node
     var files = 0

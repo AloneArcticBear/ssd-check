@@ -5,6 +5,24 @@ import Foundation
 // Hilfsprozess für den Test "läuft gerade"
 if ProcessInfo.processInfo.environment["NUR_WARTEN"] != nil { sleep(10); exit(0) }
 
+// Hilfsprozess für den Test "Beobachten": schreibt in Stücken und benennt eine Datei am Ende um
+if let folder = ProcessInfo.processInfo.environment["NUR_SCHREIBEN"] {
+    let piece = Data((0..<Int(MB)).map { _ in UInt8.random(in: 0...255) })
+    let log = FileHandle(forWritingAtPath: folder + "/alt.log")!
+    try log.seekToEnd()
+    FileManager.default.createFile(atPath: folder + "/neu.tmp", contents: nil)
+    let new = FileHandle(forWritingAtPath: folder + "/neu.tmp")!
+    for _ in 0..<6 {
+        for _ in 0..<4 { log.write(piece) }
+        new.write(piece)
+        fsync(log.fileDescriptor); fsync(new.fileDescriptor)
+        usleep(400_000)
+    }
+    rename(folder + "/neu.tmp", folder + "/neu.dat")
+    sleep(2)
+    exit(0)
+}
+
 let files = FileManager.default
 let base = resolved(NSTemporaryDirectory())! + "/ssd-check-test-\(getpid())"
 let home = base + "/home"
@@ -101,6 +119,22 @@ Language.load("de", from: "Languages")
 check("zurück auf Deutsch", first.hint == "Mit 'npm install' wiederherstellbar.")
 check("Zahlen auf Deutsch", formatted(1_500_000) == "1,5\u{a0}MB" || formatted(1_500_000) == "1,5 MB")
 check("Sprache wie macOS", Language.best(for: ["en-GB", "de"]) == "en" && Language.best(for: ["fr-CA"]) == "fr")
+
+// Belegter, aber nicht gescannter Platz. Zum Vergleich dient "df".
+let df = Process(), dfOutput = Pipe()
+df.executableURL = URL(fileURLWithPath: "/bin/df")
+df.arguments = ["-k", dataVolume]
+df.standardOutput = dfOutput
+try df.run()
+let dfLine = String(decoding: dfOutput.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").last ?? ""
+let dfUsed = (Int64(dfLine.split(separator: " ")[2]) ?? 0) * 1024
+let space = SpaceCheck.now()
+check("belegter Platz wie df", dfUsed > 0 && abs((space?.dataUsed ?? 0) - dfUsed) < 200 * MB && (space?.system ?? 0) > 1024 * MB)
+let example = SpaceCheck(dataUsed: 200 * 1024 * MB, system: 30 * 1024 * MB)
+check("fehlender Platz", example.missing(found: 96 * 1024 * MB) == 104 * 1024 * MB && example.missing(found: 198 * 1024 * MB) == nil
+      && example.missing(found: 210 * 1024 * MB) == nil)
+check("KI-Übersicht nennt fehlenden Platz", overviewForAI(result.root, suggestions: [], disk: nil, unreadable: 0, home: home,
+      missing: 5_000_000_000, system: 7_000_000_000).contains("im Scan nicht gefunden: 5") && !advice.contains("im Scan nicht gefunden"))
 
 // Freie Auswahl: gesperrte und erlaubte Orte
 let locked = ["/", "/System/x", "/Library/x/y", "/usr/local/x", "/private/var/x", "/Users", "/Users/andere/x", "/Applications",
@@ -204,6 +238,45 @@ try process.run()
 usleep(400_000)
 refused("läuft gerade", item("rust/target"), "Läuft gerade")
 process.terminate()
+
+// Fehlende Rechte erkennen: im schreibgeschützten Ordner darf nichts verschoben werden
+make("fest/x"); chmod(home + "/fest", 0o555)
+do { try systemTrash(home + "/fest/x"); check("fehlende Rechte erkannt", false) }
+catch { check("fehlende Rechte erkannt", isPermissionProblem(error) && exists("fest/x")) }
+chmod(home + "/fest", 0o755)
+check("anderer Fehler ist kein Rechteproblem", !isPermissionProblem(TrashProblem("x")))
+
+// Beobachten: ein eigenes Programm schreibt 24 MB in eine alte und 6 MB in eine neue Datei
+let watched = base + "/beobachtet"
+try files.createDirectory(atPath: watched, withIntermediateDirectories: true)
+files.createFile(atPath: watched + "/alt.log", contents: Data(repeating: 1, count: 3 * Int(MB)))
+let writerProgram = base + "/schreiber"
+try files.copyItem(atPath: CommandLine.arguments[0], toPath: writerProgram)
+sleep(2)        // damit die alte Datei sicher vor dem Beginn liegt
+let watcher = WriteWatcher(home: home)
+var seen: [WritingProgram] = []
+let seenLock = NSLock()
+watcher.start(folder: base) { list in seenLock.withLock { seen = list } }
+let writer = Process()
+writer.executableURL = URL(fileURLWithPath: writerProgram)
+writer.environment = ["NUR_SCHREIBEN": watched]
+try writer.run()
+sleep(1)
+files.createFile(atPath: watched + "/fremd.txt", contents: Data(repeating: 1, count: 100_000))
+writer.waitUntilExit()
+sleep(1)
+watcher.stop()
+let hit = seenLock.withLock { seen }.first { $0.name == "schreiber" }
+func grown(_ name: String) -> Double { Double(hit?.files.first { $0.path == watched + "/" + name }?.grown ?? -1) / Double(MB) }
+print("        geschrieben \(Double(hit?.written ?? -1) / Double(MB)) MB, alt.log +\(grown("alt.log")), neu.dat +\(grown("neu.dat"))")
+check("Beobachten: Menge je Programm", (29.0...36).contains(Double(hit?.written ?? 0) / Double(MB)))
+// Was vor dem ersten Bemerken geschrieben wurde, fehlt bei alten Dateien.
+check("Beobachten: Zuwachs alter Datei", (15.5...24.5).contains(grown("alt.log")))
+check("Beobachten: umbenannte neue Datei", (5.9...6.5).contains(grown("neu.dat"))
+      && hit?.files.first { $0.path == watched + "/neu.tmp" }?.gone == true)
+check("Beobachten: sofort geschlossene Datei gemeldet", seen.contains { $0.files.contains { $0.path == watched + "/fremd.txt" } })
+check("App aus Pfad", programPath("/Applications/A.app/Contents/Frameworks/B.app/Contents/MacOS/b") == "/Applications/A.app"
+      && programPath("/usr/bin/x") == "/usr/bin/x")
 
 // Andere Benutzer, nachgestellt in einem eigenen Ordner
 let users = base + "/Users"

@@ -39,6 +39,14 @@ func systemTrash(_ path: String) throws {
     try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
 }
 
+/// Fehlen nur die Rechte? Dann hilft der Finder weiter, denn er fragt nach dem Admin-Passwort.
+func isPermissionProblem(_ error: Error) -> Bool {
+    let error = error as NSError
+    if error.domain == NSCocoaErrorDomain, [NSFileWriteNoPermissionError, NSFileReadNoPermissionError].contains(error.code) { return true }
+    if error.domain == NSPOSIXErrorDomain, [Int(EPERM), Int(EACCES)].contains(error.code) { return true }
+    return (error.userInfo[NSUnderlyingErrorKey] as? Error).map(isPermissionProblem) ?? false
+}
+
 /// Legt einen Vorschlag in den Papierkorb und prüft vorher noch einmal alles.
 func moveToTrash(_ item: Suggestion, home: String, using trash: (String) throws -> Void = systemTrash) throws {
     if let reason = reasonNotToMove(item, home: home, programs: try runningPrograms()) {

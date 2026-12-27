@@ -5,7 +5,8 @@ import SwiftUI
 extension AppModel {
     var usersNode: Node? { root.flatMap { findNode(usersFolder, in: $0) } }
 
-    func scanOtherUsers() {
+    /// Nach dem Scan wird der gewünschte Ordner geöffnet, sonst "Users".
+    func scanOtherUsers(thenOpen wanted: String? = nil) {
         let names = otherUsers(home: home)
         guard phase == .ready, usersNode != nil, !names.isEmpty, let program = Bundle.main.executablePath else { return }
         phase = .moving
@@ -28,7 +29,8 @@ extension AppModel {
                 details = [:]
                 scannedUsers = Set(names)
                 selectedNode = nil
-                folder = usersNode
+                let node = wanted.flatMap { findNode($0, in: usersNode) }
+                folder = node?.kind == .folder ? node : usersNode
                 page = .folders
                 if result.unreadable > 0 {
                     notice = Notice(title: t("Nicht alles lesbar"),

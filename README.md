@@ -6,13 +6,15 @@ Gelöscht wird nichts direkt: Angekreuztes kommt nach einer Rückfrage in den Pa
 
 ## Was sie kann
 
-- Ganzen Mac oder einzelne Ordner scannen
+- Ganzen Mac, einzelne Ordner, andere Benutzer oder Laufwerke scannen
+- Zeigt, wie viel belegter Platz im Scan fehlt und woran das liegen kann
 - Vorschläge nach Kategorien, getrennt in „sicher“ und „erst prüfen“: Caches, Entwicklung, App-Daten, alte Installer und mehr
 - Alle Ordner durchsehen, als Symbole, Liste, Spalten oder Galerie wie im Finder
 - Sortieren nach allen Kriterien des Finders und nach dem rückwärts gelesenen Namen
 - Vorschau mit der Leertaste
 - „Für KI kopieren“: Infos zu einem Ordner kopieren und eine KI fragen, ob man ihn noch braucht
 - „Alles für KI kopieren“: Vorschläge und größte Ordner als fertige Frage kopieren und sich beraten lassen
+- Programme beobachten: Welches deiner Programme schreibt gerade wie viel, und in welche Dateien?
 - Fünf Sprachen: Deutsch, Englisch, Französisch, Spanisch und Italienisch, umschaltbar über die Weltkugel
 - Andere Benutzer mit Admin-Passwort scannen und aufräumen, mit eigener Rückfrage für jeden Eintrag
 

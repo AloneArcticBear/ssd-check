@@ -29,6 +29,8 @@ final class AppModel: ObservableObject {
     @Published var root: Node?
     @Published var folder: Node?
     @Published var disk: (free: Int64, total: Int64)?
+    @Published var space: SpaceCheck?       // nur nach einem Scan des ganzen Macs
+    private var movedSize: Int64 = 0        // seit dem Scan verschoben, belegt im Papierkorb weiter Platz
     @Published var selectedNode: Node.ID?
     @Published var viewMode = ViewMode(rawValue: UserDefaults.standard.string(forKey: "Ansicht") ?? "") ?? .list {
         didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "Ansicht") }
@@ -45,6 +47,9 @@ final class AppModel: ObservableObject {
     @Published var selectedSuggestion: UUID?
     @Published var preview: URL?
     @Published var copiedNode: Node.ID?
+    @Published var listing = false          // Fenster mit allen sicheren oder allen zu prüfenden Vorschlägen
+    @Published var listsSafe = true
+    var asksAfterListing = false
     @Published var confirming = false
     @Published var busyText = ""
     @Published var scannedUsers: Set<String> = []   // andere Benutzer, mit Admin-Rechten gescannt
@@ -55,7 +60,7 @@ final class AppModel: ObservableObject {
     var approved: [Suggestion] = []
     @Published var notice: Notice?
 
-    struct Notice { let title: String; let text: String }
+    struct Notice { let title: String; let text: String; var locked: [String] = [] }     // locked: im Finder zeigen
 
     let home = resolved(ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()) ?? NSHomeDirectory()
     private var installed = InstalledApps()
@@ -73,7 +78,7 @@ final class AppModel: ObservableObject {
     private func handleKey(_ event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         guard modifiers.isEmpty, phase == .ready, !confirming, notice == nil,
-              let window = event.window, !(window is NSPanel), !(window.firstResponder is NSText) else { return false }
+              let window = event.window, window.identifier?.rawValue.contains(watchWindow) != true, !(window is NSPanel), !(window.firstResponder is NSText) else { return false }
         if handleArrow(event.keyCode) { return true }
         guard event.keyCode == 49, let path = selectedPath else { return false }
         if !event.isARepeat { togglePreview(path) }
@@ -82,6 +87,7 @@ final class AppModel: ObservableObject {
 
     /// Pfad der ausgewählten Zeile auf der aktuellen Seite.
     private var selectedPath: String? {
+        if listing { return listed.first { $0.id == selectedSuggestion }?.path }
         switch page {
         case .folders:
             return activeNode.flatMap { $0.kind == .smallFiles ? nil : $0.path }
@@ -100,6 +106,26 @@ final class AppModel: ObservableObject {
     var safeSize: Int64 { suggestions.filter(\.safe).reduce(0) { $0 + $1.size } }
     var checkSize: Int64 { suggestions.filter { !$0.safe }.reduce(0) { $0 + $1.size } }
 
+    /// Inhalt des Listenfensters, größte zuerst.
+    var listed: [Suggestion] { suggestions.filter { $0.safe == listsSafe }.sorted { $0.size > $1.size } }
+
+    func showList(safe: Bool) {
+        selectedSuggestion = nil
+        listsSafe = safe
+        listing = true
+    }
+
+    /// Erst das Listenfenster schließen, dann nachfragen: Zwei Fenster gleichzeitig gehen nicht.
+    func askAfterListing() {
+        asksAfterListing = true
+        listing = false
+    }
+
+    func listingClosed() {
+        preview = nil
+        if asksAfterListing { asksAfterListing = false; askBeforeMoving() }
+    }
+
     func items(in category: Category) -> [Suggestion] { suggestions.filter { $0.category == category } }
     func size(of category: Category) -> Int64 { items(in: category).reduce(0) { $0 + $1.size } }
 
@@ -110,9 +136,23 @@ final class AppModel: ObservableObject {
         disk = (free, total)
     }
 
+    /// Belegter Platz, den der Scan nicht gefunden hat.
+    var missingSize: Int64? { root.flatMap { space?.missing(found: $0.size + movedSize) } }
+
     // MARK: Scannen
 
-    func startScan(_ path: String) {
+    /// Scannt einen gewählten Ordner. Bei anderen Benutzern geht das nur mit Admin-Passwort:
+    /// Dann wird "Users" gescannt, nach dem Passwort gefragt und der Ordner geöffnet.
+    func scanFolder(_ path: String) {
+        let path = resolved(path) ?? path
+        if otherUser(of: path, home: home) != nil {
+            startScan(usersFolder, thenOpen: path)
+        } else {
+            startScan(path)
+        }
+    }
+
+    func startScan(_ path: String, thenOpen other: String? = nil) {
         guard phase != .scanning, phase != .moving else { return }
         let before = phase
         phase = .scanning
@@ -146,6 +186,8 @@ final class AppModel: ObservableObject {
                     self.details = [:]
                     self.sortCache = [:]
                     self.scannedUsers = []
+                    self.space = result.root.path == "/" ? SpaceCheck.now() : nil
+                    self.movedSize = 0
                     self.selectedNode = nil
                     self.root = result.root
                     self.folder = result.root
@@ -155,6 +197,7 @@ final class AppModel: ObservableObject {
                     self.marked.clear()
                     self.page = .overview
                     self.phase = .ready
+                    if let other { self.scanOtherUsers(thenOpen: other) }
                 case .failure(let error):
                     self.phase = before
                     if !flag.isSet { self.notice = Notice(title: t("Scan nicht möglich"), text: error.localizedDescription) }
@@ -171,7 +214,10 @@ final class AppModel: ObservableObject {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.prompt = t("Scannen")
-        if panel.runModal() == .OK, let url = panel.url { startScan(url.path) }
+        panel.message = t("Wähle einen beliebigen Ordner auf dem Mac oder einem Laufwerk.")
+        panel.directoryURL = URL(fileURLWithPath: "/")
+        panel.showsHiddenFiles = true
+        if panel.runModal() == .OK, let url = panel.url { scanFolder(url.path) }
     }
 
     // MARK: Ankreuzen und Verschieben
@@ -217,20 +263,23 @@ final class AppModel: ObservableObject {
             var count = 0
             var size: Int64 = 0
             var problems: [String] = []
+            var locked: [String] = []
             @MainActor func done(_ item: Suggestion) {
                 count += 1
                 size += item.size
+                movedSize += item.size
                 removeFromTree(item.node)
                 suggestions.removeAll { relative($0.path, to: item.path) != nil }
             }
             let others = items.filter { otherUser(of: $0.path, home: home) != nil }
             for item in items where otherUser(of: item.path, home: home) == nil {
                 busyText = t("Verschiebe %1 …", item.title)
-                let error = await Task.detached { () -> String? in
-                    do { try moveToTrash(item, home: home); return nil } catch { return error.localizedDescription }
+                let error = await Task.detached { () -> Error? in
+                    do { try moveToTrash(item, home: home); return nil } catch { return error }
                 }.value
                 if let error {
-                    problems.append("\(item.title): \(error)")
+                    if isPermissionProblem(error) { locked.append(item.path) }
+                    problems.append("\(item.title): \(error.localizedDescription)")
                 } else {
                     done(item)
                 }
@@ -247,11 +296,13 @@ final class AppModel: ObservableObject {
             if case .category(let category) = page, self.items(in: category).isEmpty { page = .overview }
             phase = .ready
             updateDisk()
-            var text = t("%1 verschoben (%2).", count, formatted(size)) + "\n"
+            var text = count == 0 ? t("Nichts verschoben.") : t("%1 verschoben (%2).", count, formatted(size)) + "\n"
                 + (others.isEmpty ? t("Der Platz wird erst frei, wenn du den Papierkorb leerst.")
                    : t("Der Platz wird erst frei, wenn jeder Benutzer seinen Papierkorb leert."))
             if !problems.isEmpty { text += "\n\n" + t("Nicht verschoben:") + "\n" + problems.joined(separator: "\n") }
-            notice = Notice(title: problems.isEmpty ? t("Fertig") : t("Teilweise fertig"), text: text)
+            if !locked.isEmpty { text += "\n\n" + t("Dir fehlen die Rechte. Im Finder kannst du es selbst in den Papierkorb ziehen, er fragt dann nach dem Admin-Passwort.") }
+            notice = Notice(title: problems.isEmpty ? t("Fertig") : count == 0 ? t("Nicht möglich") : t("Teilweise fertig"),
+                            text: text, locked: locked)
         }
     }
 
@@ -296,8 +347,10 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func reveal(_ path: String) {
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+    func reveal(_ path: String) { reveal([path]) }
+
+    func reveal(_ paths: [String]) {
+        NSWorkspace.shared.activateFileViewerSelecting(paths.map { URL(fileURLWithPath: $0) })
     }
 
     func copyForAI(_ node: Node, hint: String? = nil) {
@@ -307,7 +360,8 @@ final class AppModel: ObservableObject {
     /// Alles auf einmal: SSD, Vorschläge und größte Ordner.
     func copyOverviewForAI() {
         guard let root else { return }
-        copy(overviewForAI(root, suggestions: suggestions, disk: disk, unreadable: unreadable, home: home), for: root)
+        copy(overviewForAI(root, suggestions: suggestions, disk: disk, unreadable: unreadable, home: home,
+                           missing: missingSize, system: space?.system), for: root)
     }
 
     private func copy(_ text: String, for node: Node) {

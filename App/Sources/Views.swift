@@ -16,7 +16,10 @@ struct ContentView: View {
         .frame(minWidth: 820, minHeight: 520)
         .alert(model.notice?.title ?? "", isPresented: Binding(
             get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })) {
-            Button("OK") {}
+            if let locked = model.notice?.locked, !locked.isEmpty {
+                Button(t("Im Finder zeigen")) { model.reveal(locked) }
+            }
+            Button("OK", role: .cancel) {}
         } message: {
             Text(model.notice?.text ?? "")
         }
@@ -36,15 +39,51 @@ struct StartView: View {
                 Text(t("Ganzen Mac scannen")).frame(width: 200)
             }
             .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
-            Button(t("Ordner auswählen …")) { model.chooseFolder() }
+            ScanFolderMenu().fixedSize()
             VStack(spacing: 6) {
                 Text(t("Für ein vollständiges Ergebnis braucht die App Festplattenvollzugriff. Danach neu starten."))
                 Button(t("Einstellungen öffnen")) { model.openPrivacySettings() }.buttonStyle(.link)
             }
             .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
-            LanguageMenu().fixedSize()
+            HStack {
+                WatchButton()
+                LanguageMenu().fixedSize()
+            }
         }
         .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct ScanFolderMenu: View {
+    var body: some View {
+        Menu { ScanFolderOptions() } label: { Label(t("Ordner scannen"), systemImage: "folder.badge.gearshape") }
+            .help(t("Einen bestimmten Ordner scannen"))
+    }
+}
+
+/// Häufige Orte und freie Auswahl, für das Fenster und die Menüleiste.
+struct ScanFolderOptions: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let users = otherUsers(home: model.home)
+        let drives = externalDrives()
+        Button(t("Mein Benutzerordner")) { model.scanFolder(model.home) }
+        ForEach(users, id: \.self) { user in
+            Button(t("Benutzer „%1“ (Admin-Passwort)", user)) { model.scanFolder(usersFolder + "/" + user) }
+        }
+        Button(t("Für alle Benutzer (Shared)")) { model.scanFolder(usersFolder + "/Shared") }
+        Divider()
+        Button(t("Programme")) { model.scanFolder("/Applications") }
+        Button(t("Library für alle Benutzer")) { model.scanFolder("/Library") }
+        if !drives.isEmpty {
+            Divider()
+            ForEach(drives, id: \.self) { drive in
+                Button(t("Laufwerk „%1“", (drive as NSString).lastPathComponent)) { model.scanFolder(drive) }
+            }
+        }
+        Divider()
+        Button(t("Anderen Ordner auswählen …")) { model.chooseFolder() }
     }
 }
 
@@ -120,6 +159,7 @@ struct ResultView: View {
                 }
                 Section(t("Speicher")) {
                     Label(t("Alle Ordner"), systemImage: "folder").tag(Page.folders)
+                    WatchButton().buttonStyle(.plain)
                     if model.usersNode != nil, !otherUsers(home: model.home).isEmpty {
                         Button { model.scanOtherUsers() } label: { Label(t("Andere Benutzer scannen"), systemImage: "person.2") }
                             .buttonStyle(.plain)
@@ -142,13 +182,14 @@ struct ResultView: View {
         }
         .disabled(model.phase == .moving)
         .toolbar {
-            Button { model.chooseFolder() } label: { Label(t("Ordner scannen"), systemImage: "folder.badge.gearshape") }
-                .help(t("Einen bestimmten Ordner scannen"))
+            ScanFolderMenu()
             Button { model.startScan("/") } label: { Label(t("Neu scannen"), systemImage: "arrow.clockwise") }
                 .help(t("Ganzen Mac neu scannen"))
+            WatchButton()
             LanguageMenu()
         }
-        .quickLookPreview($model.preview)
+        .quickLookPreview(Binding(get: { model.listing ? nil : model.preview }, set: { if !model.listing { model.preview = $0 } }))
+        .sheet(isPresented: $model.listing, onDismiss: { model.listingClosed() }) { ListSheet() }
         .sheet(isPresented: $model.confirming) {
             if !model.askingOwn, let item = model.questions.first { OtherUserQuestion(item: item) } else { ConfirmSheet() }
         }
@@ -163,10 +204,11 @@ struct OverviewPage: View {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 14) {
                     SummaryCard(title: t("Sicher löschbar"), size: model.safeSize, color: .green,
-                                text: t("Wird bei Bedarf neu erzeugt"))
+                                text: t("Wird bei Bedarf neu erzeugt")) { model.showList(safe: true) }
                     SummaryCard(title: t("Erst prüfen"), size: model.checkSize, color: .orange,
-                                text: t("Könntest du noch brauchen"))
+                                text: t("Könntest du noch brauchen")) { model.showList(safe: false) }
                 }
+                if let missing = model.missingSize { MissingCard(missing: missing) }
                 AdviceCard()
                 if !model.blocked.isEmpty || model.unreadable > 0 { AccessHint() }
                 if model.categories.isEmpty {
@@ -203,15 +245,89 @@ struct SummaryCard: View {
     let size: Int64
     let color: Color
     let text: String
+    let open: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(title).foregroundStyle(.secondary)
-            Text(formatted(size)).font(.system(size: 30, weight: .semibold)).foregroundStyle(color)
-            Text(text).font(.caption).foregroundStyle(.secondary)
+        Button(action: open) {
+            HStack {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title).foregroundStyle(.secondary)
+                    Text(formatted(size)).font(.system(size: 30, weight: .semibold)).foregroundStyle(color)
+                    Text(text).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                if size > 0 { Image(systemName: "chevron.right").foregroundStyle(.tertiary) }
+            }
+            .padding(16).frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+            .contentShape(Rectangle())
         }
-        .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 12))
+        .buttonStyle(.plain).disabled(size == 0).help(t("Alles auflisten"))
+    }
+}
+
+/// Fenster mit allen sicheren oder allen zu prüfenden Vorschlägen, zum Ankreuzen.
+struct ListSheet: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        let items = model.listed
+        VStack(alignment: .leading, spacing: 0) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(model.listsSafe ? t("Sicher löschbar") : t("Erst prüfen")).font(.title2.bold())
+                Text((items.count == 1 ? t("1 Eintrag") : t("%1 Einträge", items.count))
+                     + ", " + formatted(items.reduce(0) { $0 + $1.size })).foregroundStyle(.secondary)
+            }
+            .padding(16)
+            Divider()
+            List(items, selection: $model.selectedSuggestion) { item in SuggestionRow(item: item) }
+            Divider()
+            HStack {
+                if model.marked.isEmpty {
+                    Text(t("Nichts ausgewählt")).foregroundStyle(.secondary)
+                } else {
+                    Text(t("%1 ausgewählt, %2", model.marked.count, formatted(model.marked.size)))
+                    Button(t("Auswahl aufheben")) { model.marked.clear() }.buttonStyle(.link)
+                }
+                Spacer()
+                if model.listsSafe { Button(t("Alles Sichere ankreuzen")) { model.markSafe() } }
+                Button(t("Schließen")) { model.listing = false }.keyboardShortcut(.cancelAction)
+                Button(t("In den Papierkorb …")) { model.askAfterListing() }
+                    .buttonStyle(.borderedProminent).disabled(model.marked.isEmpty)
+            }
+            .padding(12)
+        }
+        .frame(width: 780, height: 520)
+        .quickLookPreview($model.preview)
+    }
+}
+
+/// Belegter Platz, der im Scan fehlt, und was man dagegen tun kann.
+struct MissingCard: View {
+    @EnvironmentObject var model: AppModel
+    let missing: Int64
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "questionmark.circle.fill").foregroundStyle(.red)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(t("%1 sind belegt, fehlen aber im Scan", formatted(missing))).bold()
+                if let space = model.space {
+                    Text(t("Gefunden: %1 von %2. macOS selbst belegt zusätzlich %3.", formatted(max(0, space.dataUsed - missing)),
+                           formatted(space.dataUsed), formatted(space.system)))
+                }
+                Text(t("Meist sind es gesperrte Ordner. Gib der App Festplattenvollzugriff, starte sie neu und scanne noch einmal."))
+                if model.usersNode != nil, !Set(otherUsers(home: model.home)).isSubset(of: model.scannedUsers) {
+                    Text(t("Auch andere Benutzer sind noch nicht gescannt. Das geht links in der Seitenleiste."))
+                }
+                Text(t("Bleibt danach viel übrig, können es Schnappschüsse von Time Machine sein. Die zeigt das Festplattendienstprogramm."))
+            }
+            .font(.callout)
+            Spacer()
+            Button(t("Einstellungen öffnen")) { model.openPrivacySettings() }
+        }
+        .padding(12)
+        .background(.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
     }
 }
 

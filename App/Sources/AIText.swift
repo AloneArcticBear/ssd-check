@@ -46,7 +46,7 @@ func textForAI(_ node: Node, home: String, installed: InstalledApps, hint: Strin
 /// Gesamtübersicht für die Zwischenablage, mit der eine KI beim Aufräumen beraten kann.
 /// Enthält nur Namen, Größen und Datum, keine Dateiinhalte.
 func overviewForAI(_ root: Node, suggestions: [Suggestion], disk: (free: Int64, total: Int64)?, unreadable: Int,
-                   home: String, maxSuggestions: Int = 60, maxFolders: Int = 80) -> String {
+                   home: String, missing: Int64? = nil, system: Int64? = nil, maxSuggestions: Int = 60, maxFolders: Int = 80) -> String {
     func short(_ path: String) -> String {
         let text = relative(path, to: home).map { $0.isEmpty ? "~" : "~/" + $0 } ?? path
         return text.filter { !$0.isNewline }
@@ -56,6 +56,11 @@ func overviewForAI(_ root: Node, suggestions: [Suggestion], disk: (free: Int64, 
     if let disk { text += "\nSSD: " + t("%1 frei von %2", formatted(disk.free), formatted(disk.total)) }
     text += "\n" + t("Gescannt: %1", "\(short(root.path)) (\(formatted(root.size)))")
     if unreadable > 0 { text += "\n" + t("Nicht lesbar und deshalb nicht mitgezählt: %1 Ordner und Dateien", unreadable) }
+
+    if let missing {
+        text += "\n" + t("Belegt, aber im Scan nicht gefunden: %1. Das können gesperrte Ordner, andere Benutzer oder Schnappschüsse von Time Machine sein. Sag mir, wie ich herausfinde, was es ist.", formatted(missing))
+    }
+    if let system { text += "\n" + t("macOS selbst belegt zusätzlich: %1", formatted(system)) }
 
     let sorted = suggestions.sorted { $0.size > $1.size }
     if !sorted.isEmpty {

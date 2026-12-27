@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SSDCheckApp: App {
     @StateObject private var model = AppModel()
+    @StateObject private var watch = WatchModel()
 
     var body: some Scene {
         Window("SSD-Check", id: "main") {
@@ -18,6 +19,10 @@ struct SSDCheckApp: App {
         }
         .defaultSize(width: 980, height: 660)
         .commands {
+            CommandGroup(replacing: .newItem) {
+                Button(t("Ganzen Mac scannen")) { model.startScan("/") }
+                Menu(t("Ordner scannen")) { ScanFolderOptions().environmentObject(model) }
+            }
             // Wie im Finder: Cmd+1 bis Cmd+4 wechselt die Ansicht.
             CommandGroup(before: .sidebar) {
                 ForEach(Array(ViewMode.allCases.enumerated()), id: \.element) { index, mode in
@@ -32,6 +37,11 @@ struct SSDCheckApp: App {
                 Divider()
             }
         }
+
+        Window(t("Programme beobachten"), id: watchWindow) {
+            WatchView().environmentObject(model).environmentObject(watch)
+        }
+        .defaultSize(width: 860, height: 560)
     }
 }
 
