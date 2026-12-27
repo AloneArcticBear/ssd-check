@@ -22,6 +22,7 @@ struct SSDCheckApp: App {
             CommandGroup(replacing: .newItem) {
                 Button(t("Ganzen Mac scannen")) { model.startScan("/") }
                 Menu(t("Ordner scannen")) { ScanFolderOptions().environmentObject(model) }
+                Button(t("Anderen Ordner auswählen …")) { model.chooseFolder() }.keyboardShortcut("o")
             }
             // Wie im Finder: Cmd+1 bis Cmd+4 wechselt die Ansicht.
             CommandGroup(before: .sidebar) {

@@ -147,6 +147,11 @@ struct ResultView: View {
         NavigationSplitView {
             List(selection: $model.page) {
                 Label(t("Übersicht"), systemImage: "square.grid.2x2").tag(Page.overview)
+                Section(t("Neuer Scan")) {
+                    Button { model.startScan("/") } label: { Label(t("Ganzen Mac scannen"), systemImage: "internaldrive") }
+                        .buttonStyle(.plain)
+                    ScanFolderMenu().menuStyle(.button).buttonStyle(.plain)
+                }
                 Section(t("Vorschläge")) {
                     ForEach(model.categories) { category in
                         HStack {
