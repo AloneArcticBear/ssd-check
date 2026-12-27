@@ -15,6 +15,7 @@ enum Category: String, CaseIterable, Identifiable {
     case own = "Eigene Auswahl"
 
     var id: String { rawValue }
+    var title: String { t(rawValue) }
 
     var symbol: String {
         switch self {
@@ -39,10 +40,24 @@ struct Suggestion: Identifiable {
     let path: String
     let category: Category
     let safe: Bool
-    let title: String
-    let hint: String
     var leftover = false        // vermutlich Rest einer gelöschten App
     var size: Int64 { node.size }
+    var title: String { makeTitle() }
+    var hint: String { makeHint() }
+    // Erst beim Anzeigen gebildet, damit ein Sprachwechsel sofort wirkt.
+    private let makeTitle: () -> String
+    private let makeHint: () -> String
+
+    init(node: Node, path: String, category: Category, safe: Bool, title: @autoclosure @escaping () -> String,
+         hint: @autoclosure @escaping () -> String, leftover: Bool = false) {
+        self.node = node
+        self.path = path
+        self.category = category
+        self.safe = safe
+        self.leftover = leftover
+        makeTitle = title
+        makeHint = hint
+    }
 }
 
 struct Rules {
@@ -51,11 +66,11 @@ struct Rules {
     var maxAgeDays = 180
     var installed = InstalledApps()
 
-    private typealias Known = (category: Category, safe: Bool, title: String, hint: String)
+    typealias Known = (category: Category, safe: Bool, title: String, hint: String)
 
     /// Bekannte Orte, relativ zum Home-Ordner. Der Hinweis beschreibt, was passiert,
     /// wenn der ganze Ordner in den Papierkorb kommt.
-    private static let known: [String: Known] = [
+    static let known: [String: Known] = [
         ".Trash": (.trash, false, "Papierkorb", "Im Finder durchsehen und leeren."),
         ".npm/_cacache": (.development, true, "npm-Cache", "Wird bei Bedarf neu geladen."),
         ".gradle/caches": (.development, true, "Gradle-Cache", "Wird beim nächsten Build neu geladen."),
@@ -141,12 +156,12 @@ struct Rules {
         guard let inHome else { return nil }
         if let known = Self.known[inHome] {
             return Suggestion(node: node, path: path, category: known.category, safe: known.safe,
-                              title: known.title, hint: known.hint)
+                              title: t(known.title), hint: t(known.hint))
         }
         let folder = (inHome as NSString).deletingLastPathComponent
         if ["Library/Caches", ".cache"].contains(folder), !node.name.hasPrefix("com.apple.") {
             return Suggestion(node: node, path: path, category: .caches, safe: true, title: node.name,
-                              hint: "App vorher beenden. Der Cache wird neu aufgebaut.")
+                              hint: t("App vorher beenden. Der Cache wird neu aufgebaut."))
         }
         if folder == "Library/Application Support" { return appData(node, path, inHome) }
         return nil
@@ -169,25 +184,25 @@ struct Rules {
         let leftover = !installed.matches(node.name)
         return Suggestion(node: node, path: path, category: .appData, safe: false, title: node.name,
                           hint: leftover
-                              ? "Keine passende App gefunden, vermutlich ein Rest. Trotzdem kurz hineinsehen."
-                              : "Einstellungen und Daten einer App. Löschen setzt sie zurück. App vorher beenden.",
+                              ? t("Keine passende App gefunden, vermutlich ein Rest. Trotzdem kurz hineinsehen.")
+                              : t("Einstellungen und Daten einer App. Löschen setzt sie zurück. App vorher beenden."),
                           leftover: leftover)
     }
 
     /// Neu erzeugbare Ordner in Programmierprojekten.
     private func projectFolder(_ node: Node, _ path: String) -> Suggestion? {
         let siblings = node.parent?.markers ?? []
-        func make(_ safe: Bool, _ title: String, _ hint: String) -> Suggestion {
-            Suggestion(node: node, path: path, category: .development, safe: safe, title: title, hint: hint)
+        func make(_ safe: Bool, _ title: String, _ hint: @autoclosure @escaping () -> String) -> Suggestion {
+            Suggestion(node: node, path: path, category: .development, safe: safe, title: title, hint: hint())
         }
         if node.name == "node_modules", siblings.contains("package.json") {
-            return make(true, "node_modules", "Mit 'npm install' wiederherstellbar.")
+            return make(true, "node_modules", t("Mit 'npm install' wiederherstellbar."))
         }
         if node.name == "target", siblings.contains("Cargo.toml") {
-            return make(true, "Rust-Build", "Mit 'cargo build' neu erzeugbar.")
+            return make(true, "Rust-Build", t("Mit 'cargo build' neu erzeugbar."))
         }
         if node.markers.contains("pyvenv.cfg") {
-            return make(false, "Python-venv", "Nur löschen, wenn es eine aktuelle requirements-Datei gibt.")
+            return make(false, "Python-venv", t("Nur löschen, wenn es eine aktuelle requirements-Datei gibt."))
         }
         return nil
     }
@@ -198,12 +213,12 @@ struct Rules {
         let name = node.name.lowercased()
         if Self.installerTypes.contains(where: name.hasSuffix) {
             return Suggestion(node: node, path: path, category: .installers, safe: false, title: node.name,
-                              hint: "Nach der Installation meist überflüssig.")
+                              hint: t("Nach der Installation meist überflüssig."))
         }
         let days = daysSince(node.lastUsed)
         if node.size >= max(minSize, 500 * MB), days >= maxAgeDays {
             return Suggestion(node: node, path: path, category: .files, safe: false, title: node.name,
-                              hint: "Seit \(days) Tagen nicht benutzt.")
+                              hint: t("Seit %1 Tagen nicht benutzt.", days))
         }
         return nil
     }
@@ -218,15 +233,18 @@ struct Rules {
             let inside = appFolders.contains { relative(path, to: $0) != nil }
             let above = appFolders.contains { relative($0, to: path) != nil }
             if inside, node.name.lowercased().hasSuffix(".app") {
-                var hint = "Letzte Nutzung unbekannt."
+                var unusedDays: Int?
                 if let item = MDItemCreate(nil, path as CFString),
                    let opened = MDItemCopyAttribute(item, kMDItemLastUsedDate) as? Date {
                     let days = daysSince(opened.timeIntervalSince1970)
                     if days < maxAgeDays { continue }
-                    hint = "Seit \(days) Tagen nicht geöffnet."
+                    unusedDays = days
                 }
+                let unused = unusedDays
                 found.append(Suggestion(node: node, path: path, category: .apps, safe: false,
-                                        title: String(node.name.dropLast(4)), hint: hint))
+                                        title: String(node.name.dropLast(4)),
+                                        hint: unused.map { t("Seit %1 Tagen nicht geöffnet.", $0) }
+                                            ?? t("Letzte Nutzung unbekannt.")))
             } else if inside || above {
                 for child in node.children { stack.append((child, join(path, child.name))) }
             }

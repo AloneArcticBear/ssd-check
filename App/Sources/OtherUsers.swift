@@ -28,7 +28,7 @@ private func isRealFolder(_ path: String) -> Bool {
 /// Für andere Benutzer gelten dieselben Sperren wie für den eigenen Ordner.
 func otherProtection(_ path: String, user: String, users: String = usersFolder) -> String? {
     let home = users + "/" + user
-    return path == home ? "Ganze Benutzerordner sind geschützt." : protectionReason(path, home: home)
+    return path == home ? t("Ganze Benutzerordner sind geschützt.") : protectionReason(path, home: home)
 }
 
 // MARK: Scan übertragen
@@ -47,7 +47,7 @@ func adminScan(_ names: [String], users: String = usersFolder) throws -> AdminSc
     var output = AdminScan()
     for name in names {
         guard !name.contains("/"), !name.hasPrefix("."), isRealFolder(users + "/" + name) else {
-            throw TrashProblem("Kein Benutzerordner: \(name)")
+            throw TrashProblem(t("Kein Benutzerordner: %1", name))
         }
         let result = try scan(users + "/" + name)
         output.unreadable += result.unreadable
@@ -106,17 +106,17 @@ struct AdminItem: Codable {
 func adminTrash(_ item: AdminItem, users: String = usersFolder, programs: [String]) throws {
     let parts = (relative(item.path, to: users) ?? "").components(separatedBy: "/")
     guard parts.count >= 2, !parts.contains(where: { ["", ".", ".."].contains($0) }),
-          let user = otherUser(of: item.path, home: nil, users: users) else { throw TrashProblem("Dieser Ordner ist geschützt.") }
+          let user = otherUser(of: item.path, home: nil, users: users) else { throw TrashProblem(t("Dieser Ordner ist geschützt.")) }
     if let reason = otherProtection(item.path, user: user, users: users) { throw TrashProblem(reason) }
     if programs.contains(where: { $0 == item.path || $0.hasPrefix(item.path + "/") }) {
-        throw TrashProblem("Läuft gerade. Erst beenden.")
+        throw TrashProblem(t("Läuft gerade. Erst beenden."))
     }
 
     func problem() -> TrashProblem {
         switch errno {
-        case ENOENT: return TrashProblem("Nicht mehr vorhanden.")
-        case ELOOP, ENOTDIR: return TrashProblem("Der Pfad führt inzwischen woanders hin.")
-        case EPERM, EACCES: return TrashProblem("macOS verweigert den Zugriff. Gib SSD-Check Festplattenvollzugriff.")
+        case ENOENT: return TrashProblem(t("Nicht mehr vorhanden."))
+        case ELOOP, ENOTDIR: return TrashProblem(t("Der Pfad führt inzwischen woanders hin."))
+        case EPERM, EACCES: return TrashProblem(t("macOS verweigert den Zugriff. Gib SSD-Check Festplattenvollzugriff."))
         default: return TrashProblem(String(cString: strerror(errno)))
         }
     }
@@ -126,7 +126,7 @@ func adminTrash(_ item: AdminItem, users: String = usersFolder, programs: [Strin
     defer { close(homeFolder) }
     var owner = stat()
     guard fstat(homeFolder, &owner) == 0 else { throw problem() }
-    guard owner.st_uid >= 500 else { throw TrashProblem("Gehört zu macOS.") }
+    guard owner.st_uid >= 500 else { throw TrashProblem(t("Gehört zu macOS.")) }
 
     var parent = dup(homeFolder)
     guard parent >= 0 else { throw problem() }
@@ -142,7 +142,7 @@ func adminTrash(_ item: AdminItem, users: String = usersFolder, programs: [Strin
     guard fstatat(parent, name, &status, AT_SYMLINK_NOFOLLOW) == 0 else { throw problem() }
     let type = status.st_mode & S_IFMT
     guard type == (item.isFolder ? S_IFDIR : S_IFREG), UInt64(status.st_ino) == item.inode, status.st_dev == owner.st_dev else {
-        throw TrashProblem("Hat sich seit dem Scan verändert.")
+        throw TrashProblem(t("Hat sich seit dem Scan verändert."))
     }
 
     if mkdirat(homeFolder, ".Trash", 0o700) == 0 {
@@ -153,7 +153,7 @@ func adminTrash(_ item: AdminItem, users: String = usersFolder, programs: [Strin
     defer { close(trash) }
     var trashStatus = stat()
     guard fstat(trash, &trashStatus) == 0 else { throw problem() }
-    guard trashStatus.st_uid == owner.st_uid else { throw TrashProblem("Der Papierkorb gehört jemand anderem.") }
+    guard trashStatus.st_uid == owner.st_uid else { throw TrashProblem(t("Der Papierkorb gehört jemand anderem.")) }
 
     let base = (name as NSString).deletingPathExtension, ending = (name as NSString).pathExtension
     for number in 1...999 {
@@ -162,7 +162,7 @@ func adminTrash(_ item: AdminItem, users: String = usersFolder, programs: [Strin
         if renameatx_np(parent, name, trash, target, UInt32(RENAME_EXCL)) == 0 { return }
         if errno != EEXIST { throw problem() }
     }
-    throw TrashProblem("Im Papierkorb gibt es schon zu viele Einträge mit diesem Namen.")
+    throw TrashProblem(t("Im Papierkorb gibt es schon zu viele Einträge mit diesem Namen."))
 }
 
 /// Antwort je Eintrag: leer bei Erfolg, sonst der Grund.
@@ -211,8 +211,10 @@ func adminCommand(_ arguments: [String]) throws -> Data? {
     switch arguments[1] {
     case "--admin-scan": return try JSONEncoder().encode(adminScan(Array(arguments[2...])))
     case "--admin-trash":
+        // Als Admin kennt macOS die Sprache des Benutzers nicht, deshalb kommt sie mit.
+        if arguments.count > 3 { Language.load(arguments[3], from: Bundle.main.resourcePath ?? "") }
         // Base64, weil macOS Umlaute in Argumenten sonst umschreibt.
-        guard let list = Data(base64Encoded: arguments[2]) else { throw TrashProblem("Unlesbare Liste.") }
+        guard let list = Data(base64Encoded: arguments[2]) else { throw TrashProblem(t("Unlesbare Liste.")) }
         return try JSONEncoder().encode(adminTrashAll(JSONDecoder().decode([AdminItem].self, from: list)))
     default: return nil
     }

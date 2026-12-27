@@ -1,0 +1,5 @@
+/* claude */
+"NSDocumentsFolderUsageDescription" = "SSD-Check only measures how much space is used here.";
+"NSDesktopFolderUsageDescription" = "SSD-Check only measures how much space is used here.";
+"NSDownloadsFolderUsageDescription" = "SSD-Check only measures how much space is used here.";
+"NSRemovableVolumesUsageDescription" = "SSD-Check only measures how much space is used here.";

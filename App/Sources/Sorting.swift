@@ -16,6 +16,7 @@ enum SortMode: String, CaseIterable, Identifiable {
     case tags = "Tags"
 
     var id: String { rawValue }
+    var title: String { t(rawValue) }
 
     /// Übliche Richtung: Text von A bis Z, Datum und Größe mit dem höchsten Wert zuerst.
     var ascendingByDefault: Bool {

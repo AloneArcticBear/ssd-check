@@ -30,20 +30,42 @@ struct StartView: View {
         VStack(spacing: 18) {
             Image(systemName: "internaldrive").font(.system(size: 72)).foregroundStyle(.tint)
             Text("SSD-Check").font(.largeTitle.bold())
-            Text("Findet Speicherfresser und schlägt vor, was weg kann.").foregroundStyle(.secondary)
+            Text(t("Findet Speicherfresser und schlägt vor, was weg kann.")).foregroundStyle(.secondary)
             DiskBar().frame(width: 360)
             Button { model.startScan("/") } label: {
-                Text("Ganzen Mac scannen").frame(width: 200)
+                Text(t("Ganzen Mac scannen")).frame(width: 200)
             }
             .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
-            Button("Ordner auswählen …") { model.chooseFolder() }
+            Button(t("Ordner auswählen …")) { model.chooseFolder() }
             VStack(spacing: 6) {
-                Text("Für ein vollständiges Ergebnis braucht die App Festplattenvollzugriff. Danach neu starten.")
-                Button("Einstellungen öffnen") { model.openPrivacySettings() }.buttonStyle(.link)
+                Text(t("Für ein vollständiges Ergebnis braucht die App Festplattenvollzugriff. Danach neu starten."))
+                Button(t("Einstellungen öffnen")) { model.openPrivacySettings() }.buttonStyle(.link)
             }
             .font(.callout).foregroundStyle(.secondary).padding(.top, 8)
+            LanguageMenu().fixedSize()
         }
         .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct LanguageMenu: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Menu { LanguageOptions() } label: { Label(t("Sprache"), systemImage: "globe") }.help(t("Sprache"))
+    }
+}
+
+/// Für das Fenster und die Menüleiste.
+struct LanguageOptions: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        Picker(t("Sprache"), selection: Binding(get: { Language.chosen ?? "" }, set: { model.chooseLanguage($0.isEmpty ? nil : $0) })) {
+            Text(t("Wie macOS")).tag("")
+            ForEach(Language.all, id: \.code) { Text($0.name).tag($0.code) }
+        }
+        .pickerStyle(.inline).labelsHidden()
     }
 }
 
@@ -53,11 +75,11 @@ struct ScanningView: View {
     var body: some View {
         VStack(spacing: 14) {
             ProgressView().controlSize(.large)
-            Text("\(model.progressFiles) Dateien gelesen").font(.title3).monospacedDigit()
+            Text(t("%1 Dateien gelesen", model.progressFiles)).font(.title3).monospacedDigit()
             Text(model.shortPath(model.progressPath)).font(.callout).foregroundStyle(.secondary)
                 .lineLimit(1).truncationMode(.middle).frame(maxWidth: 560)
-            Button("Abbrechen") { model.cancelScan() }.keyboardShortcut(.cancelAction)
-            Text("Bleibt die Zahl stehen, wartet macOS auf deine Erlaubnis für einen Ordner.")
+            Button(t("Abbrechen")) { model.cancelScan() }.keyboardShortcut(.cancelAction)
+            Text(t("Bleibt die Zahl stehen, wartet macOS auf deine Erlaubnis für einen Ordner."))
                 .font(.caption).foregroundStyle(.secondary).padding(.top, 8)
         }
         .padding(40).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -72,7 +94,7 @@ struct DiskBar: View {
             let used = Double(disk.total - disk.free) / Double(disk.total)
             VStack(alignment: .leading, spacing: 4) {
                 ProgressView(value: used).tint(used > 0.9 ? .red : used > 0.75 ? .orange : .accentColor)
-                Text("\(formatted(disk.free)) frei von \(formatted(disk.total))")
+                Text(t("%1 frei von %2", formatted(disk.free), formatted(disk.total)))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -85,23 +107,23 @@ struct ResultView: View {
     var body: some View {
         NavigationSplitView {
             List(selection: $model.page) {
-                Label("Übersicht", systemImage: "square.grid.2x2").tag(Page.overview)
-                Section("Vorschläge") {
+                Label(t("Übersicht"), systemImage: "square.grid.2x2").tag(Page.overview)
+                Section(t("Vorschläge")) {
                     ForEach(model.categories) { category in
                         HStack {
-                            Label(category.rawValue, systemImage: category.symbol)
+                            Label(category.title, systemImage: category.symbol)
                             Spacer()
                             Text(formatted(model.size(of: category))).font(.caption).foregroundStyle(.secondary)
                         }
                         .tag(Page.category(category))
                     }
                 }
-                Section("Speicher") {
-                    Label("Alle Ordner", systemImage: "folder").tag(Page.folders)
+                Section(t("Speicher")) {
+                    Label(t("Alle Ordner"), systemImage: "folder").tag(Page.folders)
                     if model.usersNode != nil, !otherUsers(home: model.home).isEmpty {
-                        Button { model.scanOtherUsers() } label: { Label("Andere Benutzer scannen", systemImage: "person.2") }
+                        Button { model.scanOtherUsers() } label: { Label(t("Andere Benutzer scannen"), systemImage: "person.2") }
                             .buttonStyle(.plain)
-                            .help("Fragt nach deinem Admin-Passwort und liest die Ordner anderer Benutzer")
+                            .help(t("Fragt nach deinem Admin-Passwort und liest die Ordner anderer Benutzer"))
                     }
                 }
             }
@@ -120,10 +142,11 @@ struct ResultView: View {
         }
         .disabled(model.phase == .moving)
         .toolbar {
-            Button { model.chooseFolder() } label: { Label("Ordner scannen", systemImage: "folder.badge.gearshape") }
-                .help("Einen bestimmten Ordner scannen")
-            Button { model.startScan("/") } label: { Label("Neu scannen", systemImage: "arrow.clockwise") }
-                .help("Ganzen Mac neu scannen")
+            Button { model.chooseFolder() } label: { Label(t("Ordner scannen"), systemImage: "folder.badge.gearshape") }
+                .help(t("Einen bestimmten Ordner scannen"))
+            Button { model.startScan("/") } label: { Label(t("Neu scannen"), systemImage: "arrow.clockwise") }
+                .help(t("Ganzen Mac neu scannen"))
+            LanguageMenu()
         }
         .quickLookPreview($model.preview)
         .sheet(isPresented: $model.confirming) {
@@ -139,15 +162,15 @@ struct OverviewPage: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack(spacing: 14) {
-                    SummaryCard(title: "Sicher löschbar", size: model.safeSize, color: .green,
-                                text: "Wird bei Bedarf neu erzeugt")
-                    SummaryCard(title: "Erst prüfen", size: model.checkSize, color: .orange,
-                                text: "Könntest du noch brauchen")
+                    SummaryCard(title: t("Sicher löschbar"), size: model.safeSize, color: .green,
+                                text: t("Wird bei Bedarf neu erzeugt"))
+                    SummaryCard(title: t("Erst prüfen"), size: model.checkSize, color: .orange,
+                                text: t("Könntest du noch brauchen"))
                 }
                 AdviceCard()
                 if !model.blocked.isEmpty || model.unreadable > 0 { AccessHint() }
                 if model.categories.isEmpty {
-                    Text("Keine Vorschläge gefunden.").foregroundStyle(.secondary)
+                    Text(t("Keine Vorschläge gefunden.")).foregroundStyle(.secondary)
                 }
                 let biggest = Double(model.categories.first.map(model.size(of:)) ?? 1)
                 ForEach(model.categories) { category in
@@ -156,7 +179,7 @@ struct OverviewPage: View {
                             Image(systemName: category.symbol).font(.title3).frame(width: 28).foregroundStyle(.tint)
                             VStack(alignment: .leading, spacing: 5) {
                                 HStack {
-                                    Text(category.rawValue)
+                                    Text(category.title)
                                     Spacer()
                                     Text(formatted(model.size(of: category))).monospacedDigit()
                                 }
@@ -171,7 +194,7 @@ struct OverviewPage: View {
             }
             .padding(22)
         }
-        .navigationTitle("Übersicht")
+        .navigationTitle(t("Übersicht"))
     }
 }
 
@@ -201,13 +224,13 @@ struct AdviceCard: View {
         HStack(spacing: 10) {
             Image(systemName: "sparkles").foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Von einer KI beraten lassen").bold()
-                Text("Kopiert Vorschläge und größte Ordner als fertige Frage, zum Einfügen in Claude oder eine andere KI. Enthält Namen und Größen, keine Inhalte.")
+                Text(t("Von einer KI beraten lassen")).bold()
+                Text(t("Kopiert Vorschläge und größte Ordner als fertige Frage, zum Einfügen in Claude oder eine andere KI. Enthält Namen und Größen, keine Inhalte."))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
             Button { model.copyOverviewForAI() } label: {
-                Label(copied ? "Kopiert" : "Alles für KI kopieren", systemImage: copied ? "checkmark" : "doc.on.doc")
+                Label(copied ? t("Kopiert") : t("Alles für KI kopieren"), systemImage: copied ? "checkmark" : "doc.on.doc")
             }
         }
         .padding(12)
@@ -223,13 +246,13 @@ struct AccessHint: View {
             Image(systemName: "lock").foregroundStyle(.orange)
             VStack(alignment: .leading, spacing: 2) {
                 if !model.blocked.isEmpty {
-                    Text("Kein Zugriff, fehlt hier: \(model.blocked.joined(separator: ", "))").bold()
+                    Text(t("Kein Zugriff, fehlt hier: %1", model.blocked.joined(separator: ", "))).bold()
                 }
-                Text("\(model.unreadable) Ordner und Dateien waren nicht lesbar. Mit Festplattenvollzugriff wird der Scan vollständiger.")
+                Text(t("%1 Ordner und Dateien waren nicht lesbar. Mit Festplattenvollzugriff wird der Scan vollständiger.", model.unreadable))
                     .font(.callout).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("Einstellungen öffnen") { model.openPrivacySettings() }
+            Button(t("Einstellungen öffnen")) { model.openPrivacySettings() }
         }
         .padding(12)
         .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
@@ -243,10 +266,10 @@ struct CategoryPage: View {
     var body: some View {
         let items = model.items(in: category)
         List(items, selection: $model.selectedSuggestion) { item in SuggestionRow(item: item) }
-            .navigationTitle(category.rawValue)
+            .navigationTitle(category.title)
             .toolbar {
                 if items.contains(where: \.safe) {
-                    Button("Sichere ankreuzen") { model.markSafe(in: category) }
+                    Button(t("Sichere ankreuzen")) { model.markSafe(in: category) }
                 }
             }
     }
@@ -262,7 +285,7 @@ struct MarkBox: View {
             get: { model.marked.contains(item.path) || model.marked.covers(item.path) },
             set: { model.setMarked(item, $0) }))
             .toggleStyle(.checkbox).labelsHidden().disabled(reason != nil)
-            .help(reason ?? "Zum Löschen auswählen")
+            .help(reason ?? t("Zum Löschen auswählen"))
     }
 }
 
@@ -276,13 +299,13 @@ struct SuggestionRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(item.title).lineLimit(1)
-                    Text(item.safe ? "sicher" : "prüfen").font(.caption2)
+                    Text(item.safe ? t("sicher") : t("prüfen")).font(.caption2)
                         .padding(.horizontal, 6).padding(.vertical, 1)
                         .background((item.safe ? Color.green : .orange).opacity(0.2), in: Capsule())
                     if item.leftover {
-                        Text("Rest?").font(.caption2).padding(.horizontal, 6).padding(.vertical, 1)
+                        Text(t("Rest?")).font(.caption2).padding(.horizontal, 6).padding(.vertical, 1)
                             .background(Color.purple.opacity(0.2), in: Capsule())
-                            .help("Vermutlich Rest einer gelöschten App")
+                            .help(t("Vermutlich Rest einer gelöschten App"))
                     }
                 }
                 Text(item.hint).font(.callout).foregroundStyle(.secondary)
@@ -295,7 +318,7 @@ struct SuggestionRow: View {
             Button { model.reveal(item.path) } label: {
                 Image(systemName: "magnifyingglass").frame(width: 26, height: 26).contentShape(Rectangle())
             }
-                .buttonStyle(.borderless).help("Im Finder zeigen")
+                .buttonStyle(.borderless).help(t("Im Finder zeigen"))
         }
         .padding(.vertical, 4)
     }
@@ -313,14 +336,14 @@ struct CopyForAIButton: View {
         Button { model.copyForAI(node, hint: hint) } label: {
             let symbol = copied ? "checkmark" : "sparkles"
             if showsText {
-                Label(copied ? "Kopiert" : "Für KI kopieren", systemImage: symbol)
+                Label(copied ? t("Kopiert") : t("Für KI kopieren"), systemImage: symbol)
             } else {
                 Image(systemName: symbol).frame(width: 26, height: 26).contentShape(Rectangle())
             }
         }
         .modifier(BorderlessIf(active: !showsText))
-        .accessibilityLabel(copied ? "Kopiert" : "Für KI kopieren")
-        .help("Kopiert eine fertige Frage mit Namen und Größen. Füge sie in Claude oder eine andere KI ein.")
+        .accessibilityLabel(copied ? t("Kopiert") : t("Für KI kopieren"))
+        .help(t("Kopiert eine fertige Frage mit Namen und Größen. Füge sie in Claude oder eine andere KI ein."))
     }
 }
 
@@ -340,14 +363,14 @@ struct ActionBar: View {
                 ProgressView().controlSize(.small)
                 Text(model.busyText)
             } else if model.marked.isEmpty {
-                Text("Nichts ausgewählt").foregroundStyle(.secondary)
+                Text(t("Nichts ausgewählt")).foregroundStyle(.secondary)
             } else {
-                Text("\(model.marked.count) ausgewählt, \(formatted(model.marked.size))")
-                Button("Auswahl aufheben") { model.marked.clear() }.buttonStyle(.link)
+                Text(t("%1 ausgewählt, %2", model.marked.count, formatted(model.marked.size)))
+                Button(t("Auswahl aufheben")) { model.marked.clear() }.buttonStyle(.link)
             }
             Spacer()
-            if model.safeSize > 0 { Button("Alles Sichere ankreuzen") { model.markSafe() } }
-            Button("In den Papierkorb …") { model.askBeforeMoving() }
+            if model.safeSize > 0 { Button(t("Alles Sichere ankreuzen")) { model.markSafe() } }
+            Button(t("In den Papierkorb …")) { model.askBeforeMoving() }
                 .buttonStyle(.borderedProminent).disabled(model.marked.isEmpty)
         }
         .padding(12)
@@ -359,8 +382,8 @@ struct ConfirmSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("In den Papierkorb legen?").font(.title2.bold())
-            Text("Ausgewählt: \(model.ownMarked.count), \(formatted(model.ownMarked.reduce(0) { $0 + $1.size })). Bis du den Papierkorb leerst, kannst du alles zurückholen.")
+            Text(t("In den Papierkorb legen?")).font(.title2.bold())
+            Text(t("Ausgewählt: %1, %2. Bis du den Papierkorb leerst, kannst du alles zurückholen.", model.ownMarked.count, formatted(model.ownMarked.reduce(0) { $0 + $1.size })))
                 .foregroundStyle(.secondary)
             List(model.ownMarked) { item in
                 HStack(alignment: .top) {
@@ -378,9 +401,9 @@ struct ConfirmSheet: View {
             .frame(minHeight: 220)
             HStack {
                 Spacer()
-                Button("Abbrechen") { model.confirming = false }.keyboardShortcut(.cancelAction)
+                Button(t("Abbrechen")) { model.confirming = false }.keyboardShortcut(.cancelAction)
                 // Absichtlich ohne Enter-Kürzel, damit nichts aus Versehen verschoben wird.
-                Button("In den Papierkorb legen", role: .destructive) { model.answerOwn() }
+                Button(t("In den Papierkorb legen"), role: .destructive) { model.answerOwn() }
             }
         }
         .padding(20).frame(width: 600, height: 440)

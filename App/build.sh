@@ -12,6 +12,11 @@ swiftc -O -swift-version 5 -target "$(uname -m)-apple-macosx14.0" Sources/*.swif
 swift icon.swift "$work/icon.iconset"
 iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/icon.icns"
 
+for folder in Languages/*.lproj; do
+    plutil -lint -s "$folder"/*.strings
+    ditto "$folder" "$app/Contents/Resources/$(basename "$folder")"
+done
+
 why="SSD-Check misst hier nur, wie viel Speicher belegt ist."
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -22,8 +27,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>SSD-Check</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.1</string>
-<key>CFBundleVersion</key><string>2</string>
+<key>CFBundleShortVersionString</key><string>1.2</string>
+<key>CFBundleVersion</key><string>3</string>
 <key>CFBundleDevelopmentRegion</key><string>de</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>

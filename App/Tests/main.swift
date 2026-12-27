@@ -72,6 +72,36 @@ let short = overviewForAI(result.root, suggestions: found, disk: nil, unreadable
 check("KI-Übersicht bleibt kurz", short.contains("und \(found.count - 2) kleinere") && !short.contains("SSD:")
       && short.components(separatedBy: "darin):")[1].components(separatedBy: "\n\n")[0].components(separatedBy: "- ").count == 4)
 
+// Sprachen: jeder Text aus dem Quelltext muss überall übersetzt sein, mit denselben Platzhaltern.
+func matches(_ pattern: String, _ text: String) -> [String] {
+    let found = try! NSRegularExpression(pattern: pattern).matches(in: text, range: NSRange(text.startIndex..., in: text))
+    return found.map { String(text[Range($0.range(at: $0.numberOfRanges - 1), in: text)!]) }
+}
+var german = Set(Rules.known.values.flatMap { [$0.title, $0.hint] })
+for name in try files.contentsOfDirectory(atPath: "Sources") where name.hasSuffix(".swift") {
+    let source = try String(contentsOfFile: "Sources/" + name, encoding: .utf8)
+    german.formUnion(matches(#"(?<![A-Za-z])t\("([^"]*)""#, source))
+    if ["Rules.swift", "Sorting.swift", "FolderModel.swift"].contains(name) {
+        german.formUnion(matches(#"(?:case |, )\w+ = "([^"]*)""#, source))
+    }
+}
+check("Texte gefunden", german.count > 200 && german.contains("Galerie") && german.contains("Größe"))
+for code in Language.all.map(\.code) where code != "de" {
+    let texts = NSDictionary(contentsOfFile: "Languages/\(code).lproj/Localizable.strings") as? [String: String] ?? [:]
+    let wrong = german.symmetricDifference(texts.keys).union(texts.filter {
+        $0.value.isEmpty || Set(matches("(%[0-9])", $0.key)) != Set(matches("(%[0-9])", $0.value)) }.map(\.key))
+    check("Übersetzung \(code) vollständig" + wrong.sorted().map { "\n        \($0)" }.joined(), wrong.isEmpty)
+}
+let first = found.first { $0.title == "node_modules" }!
+Language.load("en", from: "Languages")
+check("Englisch", first.hint == "Can be restored with 'npm install'." && t("%1 frei von %2", "50% %2", 7) == "50% %2 free of 7"
+      && protectionReason(home, home: home) == "This is your home folder."
+      && overviewForAI(result.root, suggestions: found, disk: nil, unreadable: 0, home: home).contains("| safe | ~/proj ü/node_modules | Development |"))
+Language.load("de", from: "Languages")
+check("zurück auf Deutsch", first.hint == "Mit 'npm install' wiederherstellbar.")
+check("Zahlen auf Deutsch", formatted(1_500_000) == "1,5\u{a0}MB" || formatted(1_500_000) == "1,5 MB")
+check("Sprache wie macOS", Language.best(for: ["en-GB", "de"]) == "en" && Language.best(for: ["fr-CA"]) == "fr")
+
 // Freie Auswahl: gesperrte und erlaubte Orte
 let locked = ["/", "/System/x", "/Library/x/y", "/usr/local/x", "/private/var/x", "/Users", "/Users/andere/x", "/Applications",
               "/Applications/A.app/Contents", "/Volumes/Platte", home, home + "/Documents", home + "/Library",

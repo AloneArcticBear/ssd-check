@@ -13,6 +13,7 @@ Gelöscht wird nichts direkt: Angekreuztes kommt nach einer Rückfrage in den Pa
 - Vorschau mit der Leertaste
 - „Für KI kopieren“: Infos zu einem Ordner kopieren und eine KI fragen, ob man ihn noch braucht
 - „Alles für KI kopieren“: Vorschläge und größte Ordner als fertige Frage kopieren und sich beraten lassen
+- Fünf Sprachen: Deutsch, Englisch, Französisch, Spanisch und Italienisch, umschaltbar über die Weltkugel
 - Andere Benutzer mit Admin-Passwort scannen und aufräumen, mit eigener Rückfrage für jeden Eintrag
 
 ## Bauen
@@ -30,6 +31,12 @@ Tests: `./App/test.sh`
 
 Für vollständige Ergebnisse braucht die App Festplattenvollzugriff
 (Systemeinstellungen → Datenschutz & Sicherheit). Nach jedem neuen Bauen fragt macOS eventuell erneut nach Rechten.
+
+## Übersetzen
+
+Die deutschen Texte stehen im Quellcode, die Übersetzungen in `App/Languages/<Sprache>.lproj/Localizable.strings`.
+Für eine neue Sprache dort einen Ordner anlegen und sie in `App/Sources/Language.swift` eintragen.
+`./App/test.sh` prüft, ob Texte fehlen. Die Übersetzungen stammen von Claude, Korrekturen sind willkommen.
 
 ## Im Terminal
 

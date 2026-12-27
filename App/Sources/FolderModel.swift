@@ -2,14 +2,15 @@
 import AppKit
 import SwiftUI
 
-func germanDate(_ date: Date, _ style: Date.FormatStyle.DateStyle) -> String {
-    date.formatted(Date.FormatStyle(date: style, time: .shortened, locale: Locale(identifier: "de_DE")))
+func localDate(_ date: Date, _ style: Date.FormatStyle.DateStyle) -> String {
+    date.formatted(Date.FormatStyle(date: style, time: .shortened, locale: Language.locale))
 }
 
 enum ViewMode: String, CaseIterable, Identifiable {
     case icons = "Symbole", list = "Liste", columns = "Spalten", gallery = "Galerie"
 
     var id: String { rawValue }
+    var title: String { t(rawValue) }
     var symbol: String {
         switch self {
         case .icons: return "square.grid.2x2"
@@ -58,7 +59,7 @@ extension AppModel {
     /// Text der Zusatzspalte, passend zur Sortierung.
     func detailText(_ node: Node) -> String {
         guard let entry = details[node.id] else { return "" }
-        func text(_ date: Date?) -> String { date.map { germanDate($0, .numeric) } ?? "–" }
+        func text(_ date: Date?) -> String { date.map { localDate($0, .numeric) } ?? "–" }
         switch sortMode {
         case .kind: return entry.kind ?? "–"
         case .app: return entry.app ?? "–"

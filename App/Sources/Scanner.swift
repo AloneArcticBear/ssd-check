@@ -29,6 +29,12 @@ final class Node: Identifiable {
         self.size = size
     }
 
+    /// Name zum Anzeigen. Der Sammeleintrag beginnt mit der Anzahl seiner Dateien.
+    var label: String {
+        guard kind == .smallFiles, let count = Int(name.prefix { $0.isNumber }) else { return name }
+        return count == 1 ? t("1 kleine Datei") : t("%1 kleine Dateien", count)
+    }
+
     /// Voller Pfad, beim Scan des ganzen Macs ohne das Präfix des Daten-Volumes.
     var path: String {
         var parts: [String] = []
@@ -74,8 +80,8 @@ enum ScanError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .notFound(let path): return "Ordner nicht lesbar: \(path)"
-        case .cancelled: return "Scan abgebrochen."
+        case .notFound(let path): return t("Ordner nicht lesbar: %1", path)
+        case .cancelled: return t("Scan abgebrochen.")
         }
     }
 }

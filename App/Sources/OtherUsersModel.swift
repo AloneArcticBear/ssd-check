@@ -9,12 +9,12 @@ extension AppModel {
         let names = otherUsers(home: home)
         guard phase == .ready, usersNode != nil, !names.isEmpty, let program = Bundle.main.executablePath else { return }
         phase = .moving
-        busyText = "Scanne \(names.joined(separator: ", ")) …"
+        busyText = t("Scanne %1 …", names.joined(separator: ", "))
         Task {
             let outcome = await Task.detached { () -> Result<AdminScan, Error> in
                 Result {
                     let data = try runAsAdmin([program, "--admin-scan"] + names,
-                                              prompt: "SSD-Check möchte die Ordner anderer Benutzer lesen: \(names.joined(separator: ", ")).")
+                                              prompt: t("SSD-Check möchte die Ordner anderer Benutzer lesen: %1.", names.joined(separator: ", ")))
                     return try JSONDecoder().decode(AdminScan.self, from: data)
                 }
             }.value
@@ -31,11 +31,11 @@ extension AppModel {
                 folder = usersNode
                 page = .folders
                 if result.unreadable > 0 {
-                    notice = Notice(title: "Nicht alles lesbar",
-                                    text: "\(result.unreadable) Ordner und Dateien blieben gesperrt. Dafür braucht SSD-Check Festplattenvollzugriff in den Systemeinstellungen.")
+                    notice = Notice(title: t("Nicht alles lesbar"),
+                                    text: t("%1 Ordner und Dateien blieben gesperrt. Dafür braucht SSD-Check Festplattenvollzugriff in den Systemeinstellungen.", result.unreadable))
                 }
             case .failure(let error):
-                if !(error is AdminCancelled) { notice = Notice(title: "Scan nicht möglich", text: error.localizedDescription) }
+                if !(error is AdminCancelled) { notice = Notice(title: t("Scan nicht möglich"), text: error.localizedDescription) }
             }
         }
     }
@@ -82,18 +82,18 @@ extension AppModel {
 
     /// Verschiebt bestätigte Einträge anderer Benutzer. Liefert je Eintrag "" oder den Grund.
     func moveOthers(_ items: [Suggestion]) async -> [String] {
-        guard let program = Bundle.main.executablePath else { return items.map { _ in "Programm nicht gefunden." } }
+        guard let program = Bundle.main.executablePath else { return items.map { _ in t("Programm nicht gefunden.") } }
         let request = items.map { AdminItem(path: $0.path, inode: $0.node.inode, isFolder: $0.node.kind == .folder) }
         return await Task.detached { () -> [String] in
             do {
                 let list = try JSONEncoder().encode(request).base64EncodedString()
-                let data = try runAsAdmin([program, "--admin-trash", list],
-                                          prompt: "SSD-Check möchte bei anderen Benutzern \(request.count == 1 ? "1 Eintrag" : "\(request.count) Einträge") in deren Papierkorb legen.")
+                let data = try runAsAdmin([program, "--admin-trash", list, Language.current],
+                                          prompt: t("SSD-Check möchte bei anderen Benutzern %1 in deren Papierkorb legen.", request.count == 1 ? t("1 Eintrag") : t("%1 Einträge", request.count)))
                 let answers = try JSONDecoder().decode([String].self, from: data)
-                guard answers.count == request.count else { throw TrashProblem("Unklare Antwort. Bitte neu scannen.") }
+                guard answers.count == request.count else { throw TrashProblem(t("Unklare Antwort. Bitte neu scannen.")) }
                 return answers
             } catch {
-                let reason = error is AdminCancelled ? "Passwortabfrage abgebrochen." : error.localizedDescription
+                let reason = error is AdminCancelled ? t("Passwortabfrage abgebrochen.") : error.localizedDescription
                 return request.map { _ in reason }
             }
         }.value
@@ -108,28 +108,28 @@ struct OtherUserQuestion: View {
     var body: some View {
         let user = otherUser(of: item.path, home: model.home) ?? ""
         VStack(alignment: .leading, spacing: 12) {
-            Text("Von „\(user)“ in den Papierkorb legen?").font(.title2.bold())
+            Text(t("Von „%1“ in den Papierkorb legen?", user)).font(.title2.bold())
             if model.questionCount > 1 {
-                Text("Frage \(model.questionCount - model.questions.count + 1) von \(model.questionCount)").foregroundStyle(.secondary)
+                Text(t("Frage %1 von %2", model.questionCount - model.questions.count + 1, model.questionCount)).foregroundStyle(.secondary)
             }
             HStack(alignment: .top) {
                 NodeSymbol(node: item.node)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(item.node.name).font(.headline)
+                    Text(item.node.label).font(.headline)
                     Text(item.path).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
                 Text(formatted(item.size)).monospacedDigit()
             }
             .padding(12).background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-            Text("Das gehört nicht dir. Es kommt in den Papierkorb von „\(user)“ und kann dort zurückgeholt werden. Platz wird erst frei, wenn „\(user)“ den Papierkorb leert.")
+            Text(t("Das gehört nicht dir. Es kommt in den Papierkorb von „%1“ und kann dort zurückgeholt werden. Platz wird erst frei, wenn „%1“ den Papierkorb leert.", user))
                 .foregroundStyle(.secondary)
             Spacer()
             HStack {
-                Button("Alles abbrechen") { model.confirming = false }.keyboardShortcut(.cancelAction)
+                Button(t("Alles abbrechen")) { model.confirming = false }.keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("Behalten") { model.answerQuestion(false) }.disabled(!model.buttonReady)
-                Button("In den Papierkorb legen", role: .destructive) { model.answerQuestion(true) }.disabled(!model.buttonReady)
+                Button(t("Behalten")) { model.answerQuestion(false) }.disabled(!model.buttonReady)
+                Button(t("In den Papierkorb legen"), role: .destructive) { model.answerQuestion(true) }.disabled(!model.buttonReady)
             }
         }
         .padding(20).frame(width: 600, height: 440)

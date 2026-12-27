@@ -21,13 +21,14 @@ struct SSDCheckApp: App {
             // Wie im Finder: Cmd+1 bis Cmd+4 wechselt die Ansicht.
             CommandGroup(before: .sidebar) {
                 ForEach(Array(ViewMode.allCases.enumerated()), id: \.element) { index, mode in
-                    Button("Als \(mode.rawValue)") {
+                    Button(t("Als %1", mode.title)) {
                         model.viewMode = mode
                         if model.phase == .ready { model.page = .folders }
                     }
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
                 }
-                Menu("Sortieren nach") { SortOptions().environmentObject(model) }
+                Menu(t("Sprache")) { LanguageOptions().environmentObject(model) }
+                Menu(t("Sortieren nach")) { SortOptions().environmentObject(model) }
                 Divider()
             }
         }
@@ -36,6 +37,7 @@ struct SSDCheckApp: App {
 
 /// "--report [Ordner]" gibt die Vorschläge als Text aus, ohne Fenster.
 let arguments = CommandLine.arguments
+Language.load()
 do {
     // Kurzer Aufruf mit Admin-Rechten, siehe OtherUsers.swift.
     if let answer = try adminCommand(arguments) {

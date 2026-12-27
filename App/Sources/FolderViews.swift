@@ -9,7 +9,7 @@ struct FolderPage: View {
             VStack(spacing: 0) {
                 HStack {
                     Button { model.goUp() } label: { Image(systemName: "chevron.left") }
-                        .disabled(folder.parent == nil).help("Eine Ebene höher")
+                        .disabled(folder.parent == nil).help(t("Eine Ebene höher"))
                     Text(model.shortPath(folder.path)).lineLimit(1).truncationMode(.head)
                     Spacer()
                     Text(formatted(folder.size)).monospacedDigit()
@@ -25,11 +25,11 @@ struct FolderPage: View {
                 }
             }
             .task(id: folder.id) { await model.loadDetails(of: folder) }
-            .navigationTitle("Alle Ordner")
+            .navigationTitle(t("Alle Ordner"))
             .toolbar {
-                Picker("Ansicht", selection: $model.viewMode) {
+                Picker(t("Ansicht"), selection: $model.viewMode) {
                     ForEach(ViewMode.allCases) { mode in
-                        Label(mode.rawValue, systemImage: mode.symbol).tag(mode).help("Als \(mode.rawValue)")
+                        Label(mode.title, systemImage: mode.symbol).tag(mode).help(t("Als %1", mode.title))
                     }
                 }
                 .pickerStyle(.segmented)
@@ -44,9 +44,9 @@ struct SortMenu: View {
 
     var body: some View {
         Menu { SortOptions() } label: {
-            Label("Sortieren", systemImage: "arrow.up.arrow.down")
+            Label(t("Sortieren"), systemImage: "arrow.up.arrow.down")
         }
-        .help("Sortiert nach: \(model.sortMode.rawValue)")
+        .help(t("Sortiert nach: %1", model.sortMode.title))
     }
 }
 
@@ -55,13 +55,13 @@ struct SortOptions: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        Picker("Sortieren nach", selection: Binding(get: { model.sortMode }, set: { model.setSort($0) })) {
-            ForEach(SortMode.allCases) { Text($0.rawValue).tag($0) }
+        Picker(t("Sortieren nach"), selection: Binding(get: { model.sortMode }, set: { model.setSort($0) })) {
+            ForEach(SortMode.allCases) { Text($0.title).tag($0) }
         }
         .pickerStyle(.inline)
-        Picker("Richtung", selection: $model.ascending) {
-            Text("Aufsteigend").tag(true)
-            Text("Absteigend").tag(false)
+        Picker(t("Richtung"), selection: $model.ascending) {
+            Text(t("Aufsteigend")).tag(true)
+            Text(t("Absteigend")).tag(false)
         }
         .pickerStyle(.inline)
     }
@@ -73,12 +73,12 @@ struct NodeMenu: View {
     let node: Node
 
     var body: some View {
-        Button("Öffnen") { model.open(node) }
+        Button(t("Öffnen")) { model.open(node) }
         if node.kind != .smallFiles {
-            Button("Vorschau") { model.togglePreview(node.path) }
-            Button("Für KI kopieren") { model.copyForAI(node) }
+            Button(t("Vorschau")) { model.togglePreview(node.path) }
+            Button(t("Für KI kopieren")) { model.copyForAI(node) }
         }
-        Button("Im Finder zeigen") { model.reveal((node.kind == .smallFiles ? node.parent ?? node : node).path) }
+        Button(t("Im Finder zeigen")) { model.reveal((node.kind == .smallFiles ? node.parent ?? node : node).path) }
     }
 }
 
@@ -94,7 +94,7 @@ private struct NodeActions: ViewModifier {
             .simultaneousGesture(TapGesture(count: 2).onEnded { model.open(node) })
             .contextMenu { NodeMenu(node: node) }
             .accessibilityElement(children: .contain)
-            .accessibilityLabel(node.name)
+            .accessibilityLabel(node.label)
     }
 }
 
@@ -129,7 +129,7 @@ struct IconsView: View {
         let selected = model.selectedNode == node.id
         return VStack(spacing: 4) {
             Thumbnail(node: node, size: 64)
-            Text(node.name).font(.callout).lineLimit(2).multilineTextAlignment(.center).truncationMode(.middle)
+            Text(node.label).font(.callout).lineLimit(2).multilineTextAlignment(.center).truncationMode(.middle)
                 .padding(.horizontal, 4)
                 .background(selected ? Color.accentColor.opacity(0.35) : .clear, in: RoundedRectangle(cornerRadius: 4))
             Text(formatted(node.size)).font(.caption).foregroundStyle(.secondary)
@@ -167,7 +167,7 @@ struct FolderListView: View {
     private func header(_ mode: SortMode) -> some View {
         Button { model.setSort(mode) } label: {
             HStack(spacing: 3) {
-                Text(mode.rawValue)
+                Text(mode.title)
                 if model.sortMode == mode { Image(systemName: model.ascending ? "chevron.up" : "chevron.down") }
             }
             .contentShape(Rectangle())
@@ -185,8 +185,8 @@ struct FolderRow: View {
         HStack(spacing: 10) {
             MarkBox(item: model.selectable(node))
             NodeSymbol(node: node)
-            Text(node.name).lineLimit(1).truncationMode(.middle)
-            if node.unreadable { Text("nicht lesbar").font(.caption).foregroundStyle(.secondary) }
+            Text(node.label).lineLimit(1).truncationMode(.middle)
+            if node.unreadable { Text(t("nicht lesbar")).font(.caption).foregroundStyle(.secondary) }
             Spacer(minLength: 4)
             Text(model.detailText(node)).font(.callout).foregroundStyle(.secondary).lineLimit(1)
                 .frame(width: 150, alignment: .leading)
@@ -197,8 +197,8 @@ struct FolderRow: View {
                     .frame(width: 26, height: 22).contentShape(Rectangle())
             }
             .buttonStyle(.borderless)
-            .accessibilityLabel("Öffnen")
-            .help(node.kind == .folder ? "Ordner öffnen" : node.kind == .file ? "Ansehen" : "Einzeln auflisten")
+            .accessibilityLabel(t("Öffnen"))
+            .help(node.kind == .folder ? t("Ordner öffnen") : node.kind == .file ? t("Ansehen") : t("Einzeln auflisten"))
         }
     }
 }
@@ -280,7 +280,7 @@ struct ColumnView: View {
             MarkBox(item: model.selectable(node))
             HStack(spacing: 6) {
                 NodeSymbol(node: node)
-                Text(node.name).lineLimit(1).truncationMode(.middle)
+                Text(node.label).lineLimit(1).truncationMode(.middle)
                 Spacer(minLength: 2)
                 Text(formatted(node.size)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
                 Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.tertiary)
@@ -294,7 +294,7 @@ struct ColumnView: View {
         .background(opened == node.id ? Color.accentColor.opacity(0.25) : .clear, in: RoundedRectangle(cornerRadius: 5))
         .contextMenu { NodeMenu(node: node) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(node.name)
+        .accessibilityLabel(node.label)
     }
 }
 
@@ -314,7 +314,7 @@ struct GalleryView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else {
-                Text("Der Ordner ist leer.").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+                Text(t("Der Ordner ist leer.")).foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             Divider()
             ScrollViewReader { scroller in
@@ -329,7 +329,7 @@ struct GalleryView: View {
                                         Image(systemName: "checkmark.circle.fill").foregroundStyle(.tint)
                                     }
                                 }
-                                .modifier(NodeActions(node: node)).help(node.name).id(node.id)
+                                .modifier(NodeActions(node: node)).help(node.label).id(node.id)
                         }
                     }
                     .padding(.horizontal, 10)
@@ -356,15 +356,15 @@ struct InfoView: View {
                 .onTapGesture(count: 2) { model.open(node) }
             HStack {
                 MarkBox(item: model.selectable(node))
-                Text(node.name).font(.headline).lineLimit(2).truncationMode(.middle)
+                Text(node.label).font(.headline).lineLimit(2).truncationMode(.middle)
             }
             Text([details?.kind, formatted(node.size)].compactMap { $0 }.joined(separator: ", "))
                 .foregroundStyle(.secondary)
             if let modified = details?.modified {
-                Text("Geändert: \(germanDate(modified, .long))").font(.callout).foregroundStyle(.secondary)
+                Text(t("Geändert: %1", localDate(modified, .long))).font(.callout).foregroundStyle(.secondary)
             }
             if let tags = details?.tags, !tags.isEmpty {
-                Text("Tags: \(tags.joined(separator: ", "))").font(.callout).foregroundStyle(.secondary)
+                Text(t("Tags: %1", tags.joined(separator: ", "))).font(.callout).foregroundStyle(.secondary)
             }
         }
         .padding(12)

@@ -157,7 +157,7 @@ final class AppModel: ObservableObject {
                     self.phase = .ready
                 case .failure(let error):
                     self.phase = before
-                    if !flag.isSet { self.notice = Notice(title: "Scan nicht möglich", text: error.localizedDescription) }
+                    if !flag.isSet { self.notice = Notice(title: t("Scan nicht möglich"), text: error.localizedDescription) }
                 }
                 self.updateDisk()
             }
@@ -170,7 +170,7 @@ final class AppModel: ObservableObject {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
-        panel.prompt = "Scannen"
+        panel.prompt = t("Scannen")
         if panel.runModal() == .OK, let url = panel.url { startScan(url.path) }
     }
 
@@ -186,18 +186,18 @@ final class AppModel: ObservableObject {
         let path = node.path
         return suggestions.first { $0.path == path }
             ?? Suggestion(node: node, path: path, category: .own, safe: false, title: node.name,
-                          hint: "Von dir ausgewählt. Prüfe vorher, ob du das noch brauchst.")
+                          hint: t("Von dir ausgewählt. Prüfe vorher, ob du das noch brauchst."))
     }
 
     /// Grund, warum man etwas nicht ankreuzen kann, sonst nil.
     func lockReason(_ item: Suggestion) -> String? {
-        if item.node.kind == .smallFiles { return "Erst öffnen, dann einzeln auswählen." }
-        if marked.covers(item.path) { return "Der übergeordnete Ordner ist schon ausgewählt." }
+        if item.node.kind == .smallFiles { return t("Erst öffnen, dann einzeln auswählen.") }
+        if marked.covers(item.path) { return t("Der übergeordnete Ordner ist schon ausgewählt.") }
         if let user = otherUser(of: item.path, home: home) {
             return scannedUsers.contains(user) ? otherProtection(item.path, user: user)
-                : "Gehört „\(user)“. Erst links „Andere Benutzer scannen“ anklicken."
+                : t("Gehört „%1“. Erst links „Andere Benutzer scannen“ anklicken.", user)
         }
-        if item.category == .trash { return "Der Papierkorb wird im Finder geleert." }
+        if item.category == .trash { return t("Der Papierkorb wird im Finder geleert.") }
         return item.category == .own ? protectionReason(item.path, home: home) : nil
     }
 
@@ -225,7 +225,7 @@ final class AppModel: ObservableObject {
             }
             let others = items.filter { otherUser(of: $0.path, home: home) != nil }
             for item in items where otherUser(of: item.path, home: home) == nil {
-                busyText = "Verschiebe \(item.title) …"
+                busyText = t("Verschiebe %1 …", item.title)
                 let error = await Task.detached { () -> String? in
                     do { try moveToTrash(item, home: home); return nil } catch { return error.localizedDescription }
                 }.value
@@ -236,7 +236,7 @@ final class AppModel: ObservableObject {
                 }
             }
             if !others.isEmpty {
-                busyText = "Verschiebe Einträge anderer Benutzer …"
+                busyText = t("Verschiebe Einträge anderer Benutzer …")
                 for (item, answer) in zip(others, await moveOthers(others)) {
                     if answer.isEmpty { done(item) } else { problems.append("\(item.title): \(answer)") }
                 }
@@ -247,9 +247,11 @@ final class AppModel: ObservableObject {
             if case .category(let category) = page, self.items(in: category).isEmpty { page = .overview }
             phase = .ready
             updateDisk()
-            var text = "\(count) verschoben (\(formatted(size))).\nDer Platz wird erst frei, wenn \(others.isEmpty ? "du den Papierkorb leerst" : "jeder Benutzer seinen Papierkorb leert")."
-            if !problems.isEmpty { text += "\n\nNicht verschoben:\n" + problems.joined(separator: "\n") }
-            notice = Notice(title: problems.isEmpty ? "Fertig" : "Teilweise fertig", text: text)
+            var text = t("%1 verschoben (%2).", count, formatted(size)) + "\n"
+                + (others.isEmpty ? t("Der Platz wird erst frei, wenn du den Papierkorb leerst.")
+                   : t("Der Platz wird erst frei, wenn jeder Benutzer seinen Papierkorb leert."))
+            if !problems.isEmpty { text += "\n\n" + t("Nicht verschoben:") + "\n" + problems.joined(separator: "\n") }
+            notice = Notice(title: problems.isEmpty ? t("Fertig") : t("Teilweise fertig"), text: text)
         }
     }
 
@@ -285,7 +287,7 @@ final class AppModel: ObservableObject {
             let parent = node.parent
             expandSmallFiles(node)
             if let parent, parent.children.contains(where: { $0 === node }) {
-                notice = Notice(title: "Nicht möglich", text: "Die kleinen Dateien in diesem Ordner darf die App nicht einzeln auflisten.")
+                notice = Notice(title: t("Nicht möglich"), text: t("Die kleinen Dateien in diesem Ordner darf die App nicht einzeln auflisten."))
             }
             if let parent {
                 sortCache[parent.id] = nil
@@ -319,6 +321,12 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// Alle Ansichten neu zeichnen. Menüs von macOS selbst wechseln erst beim nächsten Start.
+    func chooseLanguage(_ code: String?) {
+        objectWillChange.send()
+        Language.choose(code)
+    }
+
     func openPrivacySettings() {
         let address = "x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"
         if let url = URL(string: address) { NSWorkspace.shared.open(url) }
@@ -328,8 +336,4 @@ final class AppModel: ObservableObject {
         guard let rest = relative(path, to: home) else { return path }
         return rest.isEmpty ? "~" : "~/" + rest
     }
-}
-
-func formatted(_ size: Int64) -> String {
-    ByteCountFormatter.string(fromByteCount: size, countStyle: .file)
 }

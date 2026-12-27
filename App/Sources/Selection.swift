@@ -53,21 +53,21 @@ func protectionReason(_ path: String, home: String) -> String? {
     guard let inHome = relative(path, to: home) else {
         let parts = path.split(separator: "/")
         if parts.first == "Applications" {
-            return parts.count == 2 ? nil : "Apps nur als Ganzes auswählen."
+            return parts.count == 2 ? nil : t("Apps nur als Ganzes auswählen.")
         }
-        if parts.first == "Volumes" { return parts.count >= 3 ? nil : "Laufwerke sind geschützt." }
+        if parts.first == "Volumes" { return parts.count >= 3 ? nil : t("Laufwerke sind geschützt.") }
         if parts.starts(with: ["Users", "Shared"]), parts.count >= 3 { return nil }
-        if parts.first == "Users", parts.count >= 2 { return "Gehört einem anderen Benutzer oder allen." }
-        return "Gehört zu macOS."
+        if parts.first == "Users", parts.count >= 2 { return t("Gehört einem anderen Benutzer oder allen.") }
+        return t("Gehört zu macOS.")
     }
 
     let parts = inHome.split(separator: "/").map(String.init)
-    guard let first = parts.first else { return "Das ist dein Home-Ordner." }
-    if [".ssh", ".gnupg"].contains(first) { return "Enthält Schlüssel und Zugänge." }
-    if first == ".Trash" { return "Der Papierkorb wird im Finder geleert." }
+    guard let first = parts.first else { return t("Das ist dein Home-Ordner.") }
+    if [".ssh", ".gnupg"].contains(first) { return t("Enthält Schlüssel und Zugänge.") }
+    if first == ".Trash" { return t("Der Papierkorb wird im Finder geleert.") }
     let standard: Set<String> = ["Library", "Documents", "Desktop", "Downloads", "Movies", "Music",
                                  "Pictures", "Public", "Applications"]
-    if parts.count == 1 { return standard.contains(first) ? "Standardordner. Öffnen und darin auswählen." : nil }
+    if parts.count == 1 { return standard.contains(first) ? t("Standardordner. Öffnen und darin auswählen.") : nil }
 
     if first == "Library" {
         let open: Set<String> = ["Application Support", "Caches", "Logs", "Developer", "Containers", "pnpm"]
@@ -75,11 +75,11 @@ func protectionReason(_ path: String, home: String) -> String? {
             let name = parts[1].lowercased()
             let system = systemLibrary.contains(name) || Rules.systemData.contains(name)
                 || name.hasPrefix(".") || name.hasPrefix("com.apple.")
-            return system ? "Wichtige Daten von macOS." : nil
+            return system ? t("Wichtige Daten von macOS.") : nil
         }
-        if parts.count == 2 { return "Öffnen und darin auswählen." }
+        if parts.count == 2 { return t("Öffnen und darin auswählen.") }
         if parts[2].lowercased().hasPrefix("com.apple.") || Rules.systemData.contains(parts[2].lowercased()) {
-            return "Wichtige Daten von macOS."
+            return t("Wichtige Daten von macOS.")
         }
     }
     return nil
