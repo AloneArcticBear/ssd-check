@@ -557,6 +557,62 @@ check("Bild: nichts ragt heraus oder überlappt", mapFrames.allSatisfy { area.in
       && mapFrames.indices.allSatisfy { a in mapFrames.indices.allSatisfy { b in a >= b || mapFrames[a].insetBy(dx: 0.01, dy: 0.01).intersection(mapFrames[b].insetBy(dx: 0.01, dy: 0.01)).isEmpty } })
 check("Bild: Sonderfälle", treemap([], in: area).isEmpty && treemap([0], in: area) == [.zero] && treemap([5], in: area) == [area] && treemap([1, 2], in: .zero).count == 2)
 
+// Verlauf
+func tree(_ name: String, _ size: Int64, _ children: [Node] = []) -> Node {
+    let node = Node(name: name, kind: .folder, parent: nil, size: size * MB)
+    node.children = children
+    children.forEach { $0.parent = node }
+    return node
+}
+let treeA = tree("/r", 1000, [tree("a", 500, [tree("tief", 400), tree("klein", 10)]), tree("b", 200), tree("c", 100, [tree("x", 60), tree("y", 40)])])
+let treeB = tree("/r", 1330, [tree("a", 800, [tree("tief", 650), tree("klein", 10)]), tree("neu", 130), tree("c", 100, [tree("x", 10), tree("y", 90)]), tree("b", 200)])
+let scanA = ScanRecord(treeA, fullAccess: true), scanB = ScanRecord(treeB, fullAccess: true)
+let changed = changes(from: scanA, to: scanB)
+check("Veränderungen", Dictionary(uniqueKeysWithValues: changed.map { ($0.path, $0.delta / MB) })
+      == ["/r/a/tief": 250, "/r/a": 50, "/r/neu": 130, "/r/c/x": -50, "/r/c/y": 50, "/r": -100])
+check("Veränderungen: Summe stimmt", changed.reduce(0) { $0 + $1.delta } == 330 * MB && changed.first?.path == "/r/a/tief" && changes(from: scanA, to: scanA).isEmpty)
+let history = ScanHistory(home: base + "/verlauf")
+for day in [5, 1, 9] { try history.save(ScanRecord(treeA, date: Date(timeIntervalSince1970: Double(day) * 86400), fullAccess: true)) }
+check("Verlauf nach Reihenfolge, nicht nach Uhr", history.records(of: "/r").map { Int($0.date.timeIntervalSince1970) / 86400 } == [9, 1, 5] && history.records(of: "/x").isEmpty)
+for _ in 0..<12 { try history.save(scanB) }
+check("Verlauf begrenzt", history.records(of: "/r").count == 10)
+history.clear()
+check("Verlauf gelöscht", history.records(of: "/r").isEmpty)
+
+// Ausnahmen
+var skip = Exceptions(["/h/Zotero"])
+check("Ausnahmen", skip.covers("/h/Zotero") && skip.covers("/h/Zotero/a/b") && skip.covers("/h") && !skip.covers("/h/Zotero2") && !Exceptions().covers("/h"))
+skip.add("/h/Zotero/a"); skip.add("/h/b/c"); skip.add("/h/b")
+check("Ausnahmen zusammengefasst", skip.paths == ["/h/Zotero", "/h/b"])
+skip.remove("/h/b")
+check("Ausnahme entfernt", skip.paths == ["/h/Zotero"])
+let lessCandidates = withExtendedLifetime(dupeRoot) { duplicateCandidates(dupeRoot, home: dupes, exceptions: Exceptions([dupes + "/a"])).map(\.path) }
+check("Ausnahmen bei Kopien", lessCandidates.count == 3 && !lessCandidates.contains { $0.hasPrefix(dupes + "/a/") })
+
+// Warnung bei wenig Platz
+var alarm = SpaceAlarm()
+check("Warnung nur einmal, bis wieder Platz ist", [30, 19, 18, 21, 19, 23, 19].map { alarm.shouldWarn(free: $0, limit: 20) } == [false, true, false, false, false, false, true])
+check("Freier Platz", (freeSpace("/") ?? 0) > 0)
+
+// iCloud
+let cloud = base + "/cloud"
+for path in ["Library/Mobile Documents/com~apple~CloudDocs/film.mov", "Documents/gross.bin", "Downloads/nicht.bin", "Library/Caches/nicht.bin"] {
+    try files.createDirectory(atPath: ((cloud + "/" + path) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    try Data(repeating: 7, count: 11_000_000).write(to: URL(fileURLWithPath: cloud + "/" + path))
+}
+try Data(repeating: 7, count: 1_000_000).write(to: URL(fileURLWithPath: cloud + "/Documents/klein.bin"))
+let cloudRoot = try scan(cloud).root
+let cloudNodes = withExtendedLifetime(cloudRoot) { cloudCandidates(cloudRoot, home: cloud) }
+check("iCloud-Kandidaten", Set(cloudNodes.map(\.name)) == ["film.mov", "gross.bin"])
+check("Lokale Datei wird nie ausgelagert", !isSafeToEvict(cloud + "/Documents/gross.bin") && !isSafeToEvict(cloud + "/fehlt"))
+var evicted: [String] = []
+do { try evict("/a", isSafe: { _ in false }) { evicted.append($0) }; check("Unsicheres bleibt", false) } catch { check("Unsicheres bleibt", evicted.isEmpty) }
+try evict("/a", isSafe: { _ in true }) { evicted.append($0) }
+check("Sicheres wird ausgelagert", evicted == ["/a"])
+let cloudBefore = cloudRoot.size, cloudSize = cloudNodes[0].size
+shrinkInTree(cloudNodes[0])
+check("Baum nach dem Auslagern", cloudRoot.size == cloudBefore - cloudSize && cloudNodes[0].size == 0 && cloudNodes[0].parent?.children.isEmpty == false)
+
 // Weg über osascript, hier ohne Admin-Rechte
 let odd = "a 'b' \"c\" $(x) ü\\ \n\u{2028}ende"
 let sentArguments = try runAsAdmin(["/usr/bin/printf", "%s", odd], prompt: "", admin: false)

@@ -5,10 +5,11 @@ struct SSDCheckApp: App {
     @StateObject private var model = AppModel()
     @StateObject private var watch = WatchModel()
     @StateObject private var update = UpdateModel()
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
 
     var body: some Scene {
         Window("SSD-Check", id: "main") {
-            ContentView().environmentObject(model).environmentObject(update)
+            ContentView().background(WindowOpener()).environmentObject(model).environmentObject(update)
                 .task { await update.checkAtLaunch() }
                 .onAppear {
                     // "--scan Ordner" startet direkt mit einem bestimmten Ordner.
@@ -19,7 +20,7 @@ struct SSDCheckApp: App {
                     }
                 }
         }
-        .defaultSize(width: 980, height: 660)
+        .defaultSize(width: 1020, height: 740)
         .commands {
             CommandGroup(after: .appInfo) {
                 Button(t("Nach Updates suchen …")) { update.checkNow(model) }
@@ -49,6 +50,8 @@ struct SSDCheckApp: App {
             WatchView().environmentObject(model).environmentObject(watch)
         }
         .defaultSize(width: 860, height: 560)
+
+        AlarmScene()
     }
 }
 

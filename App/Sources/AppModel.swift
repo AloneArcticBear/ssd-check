@@ -11,7 +11,7 @@ final class CancelFlag: @unchecked Sendable {
 }
 
 enum Page: Hashable {
-    case overview, category(Category), folders, duplicates, apps, snapshots
+    case overview, category(Category), folders, changes, duplicates, cloud, apps, snapshots, alarm, exceptions
 }
 
 @MainActor
@@ -69,6 +69,16 @@ final class AppModel: ObservableObject {
     @Published var removalRuns = false
     var removalConfirmed = false
     var parkedMarks: Selection?             // Häkchen, die während "App entfernen" ruhen
+    @Published var exceptions = Exceptions(UserDefaults.standard.stringArray(forKey: "Ausnahmen") ?? [])
+    var suppressed: [Suggestion] = []       // Vorschläge, die wegen einer Ausnahme fehlen
+    @Published var currentScan: ScanRecord?
+    @Published var earlierScans: [ScanRecord] = []  // desselben Ordners, neueste zuerst
+    @Published var comparedNumber: Int?
+    @Published var changeList: [Change] = []
+    @Published var cloudFiles: [Node]?      // nil: noch nicht gesucht
+    @Published var searchingCloud = false
+    @Published var cloudChoice: Set<Node.ID> = []
+    @Published var confirmingCloud = false
     @Published var openTrash: Node?         // Papierkorb eines anderen Benutzers, zum Leeren geöffnet
     @Published var trashChoice: Set<Node.ID> = []
     @Published var confirmingTrash = false
@@ -156,6 +166,9 @@ final class AppModel: ObservableObject {
         disk = (free, total)
     }
 
+    /// Seit dem Scan freigegeben, gehört aber noch zur Messung von damals.
+    func noteFreed(_ size: Int64) { movedSize += size }
+
     /// Belegter Platz, den der Scan nicht gefunden hat.
     var missingSize: Int64? { root.flatMap { space?.missing(found: $0.size + movedSize) } }
 
@@ -180,7 +193,7 @@ final class AppModel: ObservableObject {
         progressPath = ""
         let flag = CancelFlag()
         cancelFlag = flag
-        let home = home
+        let home = home, fullAccess = hasFullAccess
 
         Task.detached(priority: .userInitiated) {
             // Sonst bremst macOS den Scan, sobald das Fenster verdeckt ist.
@@ -199,9 +212,23 @@ final class AppModel: ObservableObject {
                 let suggestions = rules.suggestions(for: result.root).filter { otherUser(of: $0.path, home: home) == nil }
                 return (result, suggestions, rules.blockedFolders(in: result.root))
             }
-            await MainActor.run {
+            var record: ScanRecord?
+            var earlier: [ScanRecord] = []
+            if case .success(let (result, _, _)) = outcome {
+                let new = ScanRecord(result.root, fullAccess: fullAccess), history = ScanHistory(home: home)
+                earlier = history.records(of: new.root)
+                try? history.save(new)
+                record = new
+            }
+            await MainActor.run { [record, earlier] in
                 switch outcome {
                 case .success(let (result, suggestions, blocked)):
+                    self.currentScan = record
+                    self.earlierScans = earlier
+                    self.comparedNumber = nil
+                    self.updateChanges()
+                    self.cloudFiles = nil
+                    self.cloudChoice = []
                     self.installed = installed
                     self.details = [:]
                     self.sortCache = [:]
@@ -212,7 +239,8 @@ final class AppModel: ObservableObject {
                     self.root = result.root
                     self.folder = result.root
                     self.unreadable = result.unreadable
-                    self.suggestions = suggestions
+                    self.suggestions = suggestions.filter { !self.exceptions.covers($0.path) }
+                    self.suppressed = suggestions.filter { self.exceptions.covers($0.path) }
                     self.blocked = blocked
                     self.marked.clear()
                     self.unlocked = [:]

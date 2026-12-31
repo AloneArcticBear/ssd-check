@@ -6,8 +6,14 @@ Angekreuztes kommt nach einer Rückfrage in den Papierkorb. Endgültig gelöscht
 
 ## Herunterladen
 
-[Neueste Version laden](https://github.com/AloneArcticBear/ssd-check/releases/latest), für macOS 14 oder neuer auf Macs mit Apple-Chip.
+[Neueste Version laden](https://github.com/AloneArcticBear/ssd-check/releases/latest), für macOS 14 oder neuer auf Macs mit Apple-Chip oder Intel-Prozessor.
 Die App ist nicht von Apple beglaubigt. Wie du sie trotzdem öffnest, steht im Release.
+
+![Übersicht mit Vorschlägen](Bilder/uebersicht.jpg)
+
+| Speicher als Bild | Vergleich mit früheren Scans |
+|---|---|
+| ![Speicher als Bild](Bilder/bild.jpg) | ![Veränderungen](Bilder/veraenderungen.jpg) |
 
 ## Was sie kann
 
@@ -18,6 +24,10 @@ Die App ist nicht von Apple beglaubigt. Wie du sie trotzdem öffnest, steht im R
 - Alle Ordner durchsehen, als Symbole, Liste, Spalten oder Galerie wie im Finder, oder als Bild: große Fläche, viel Platz
 - Doppelte Dateien finden, in der Liste bleibt immer eine Kopie stehen
 - Apps samt Einstellungen, Caches und Daten entfernen
+- Vergleich mit früheren Scans: was gewachsen und was geschrumpft ist
+- Große Dateien nach iCloud auslagern, ohne sie zu löschen
+- Auf Wunsch Warnung bei wenig Platz, mit Symbol in der Menüleiste
+- Ausnahmen für alles, was nie vorgeschlagen werden soll
 - Lokale Schnappschüsse von Time Machine anzeigen
 - Sortieren nach allen Kriterien des Finders und nach dem rückwärts gelesenen Namen
 - Vorschau mit der Leertaste

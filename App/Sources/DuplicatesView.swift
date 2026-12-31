@@ -20,7 +20,7 @@ extension AppModel {
         duplicateProgress = 0
         let flag = CancelFlag()
         duplicateFlag = flag
-        let nodes = duplicateCandidates(root, home: home)
+        let nodes = duplicateCandidates(root, home: home, exceptions: exceptions)
         let paths = nodes.map(\.path)
         Task {
             let found = await Task.detached(priority: .userInitiated) { () -> [[Copy]] in
@@ -43,6 +43,7 @@ extension AppModel {
                     .map { .init(node: nodes[$0.index], path: paths[$0.index], copy: $0) })
             }.sorted { ($0.gain, $0.size) > ($1.gain, $1.size) }
             pruneDuplicates()
+            for path in exceptions.paths { exclude(path) }     // während der Suche dazugekommen
         }
     }
 
@@ -144,5 +145,11 @@ struct DuplicatesPage: View {
                 .buttonStyle(.borderless).help(t("Im Finder zeigen"))
         }
         .frame(minHeight: 34)
+        .contextMenu {
+            Button(t("Im Finder zeigen")) { model.reveal(entry.path) }
+            Menu(t("Nie vorschlagen")) {
+                ForEach(model.exceptionChoices(entry.path), id: \.self) { path in Button(model.shortPath(path)) { model.exclude(path) } }
+            }
+        }
     }
 }

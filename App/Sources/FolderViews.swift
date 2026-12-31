@@ -78,6 +78,12 @@ struct NodeMenu: View {
         if node.kind != .smallFiles {
             Button(t("Vorschau")) { model.togglePreview(node.path) }
             Button(t("Für KI kopieren")) { model.copyForAI(node) }
+            let path = node.path
+            if model.exceptions.paths.contains(path) {
+                Button(t("Wieder vorschlagen")) { model.allowAgain(path) }
+            } else if node.parent != nil, !model.exceptions.paths.contains(where: { relative(path, to: $0) != nil }) {
+                Button(t("Nie vorschlagen")) { model.exclude(path) }
+            }
         }
         Button(t("Im Finder zeigen")) { model.reveal((node.kind == .smallFiles ? node.parent ?? node : node).path) }
     }

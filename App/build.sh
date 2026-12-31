@@ -8,7 +8,14 @@ trap 'rm -rf "$work"' EXIT
 app="$work/SSD-Check.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-swiftc -O -swift-version 5 -target "$(uname -m)-apple-macosx14.0" Sources/*.swift -o "$app/Contents/MacOS/SSD-Check"
+# Eine App für Apple-Chips und Intel.
+for chip in arm64 x86_64; do
+    swiftc -O -swift-version 5 -target "$chip-apple-macosx14.0" Sources/*.swift -o "$work/$chip" &
+    eval "$chip=$!"
+done
+wait "$arm64"
+wait "$x86_64"
+lipo -create "$work/arm64" "$work/x86_64" -output "$app/Contents/MacOS/SSD-Check"
 swift icon.swift "$work/icon.iconset"
 iconutil -c icns "$work/icon.iconset" -o "$app/Contents/Resources/icon.icns"
 
@@ -27,8 +34,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>SSD-Check</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.6</string>
-<key>CFBundleVersion</key><string>8</string>
+<key>CFBundleShortVersionString</key><string>1.7</string>
+<key>CFBundleVersion</key><string>9</string>
 <key>CFBundleDevelopmentRegion</key><string>de</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>

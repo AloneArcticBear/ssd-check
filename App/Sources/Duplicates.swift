@@ -16,7 +16,7 @@ private let skippedTypes = [".photoslibrary", ".musiclibrary", ".tvlibrary", ".f
 
 /// Eigene Dateien ab minSize. Library, versteckte Ordner, macOS, andere Benutzer und Paketordner von
 /// Programmiersprachen bleiben außen vor: Dort sind Kopien normal und Löschen macht etwas kaputt.
-func duplicateCandidates(_ root: Node, home: String, minSize: Int64 = MB) -> [Node] {
+func duplicateCandidates(_ root: Node, home: String, minSize: Int64 = MB, exceptions: Exceptions = Exceptions()) -> [Node] {
     var found: [Node] = []
     var stack = [(root, root.path)]
     while let (node, path) = stack.popLast() {
@@ -29,7 +29,10 @@ func duplicateCandidates(_ root: Node, home: String, minSize: Int64 = MB) -> [No
         if otherUser(of: path, home: home) != nil { continue }
         let name = node.name.lowercased()
         if skippedTypes.contains(where: name.hasSuffix) { continue }
-        if node.kind == .file || packageTypes.contains(where: name.hasSuffix) { found.append(node); continue }
+        if node.kind == .file || packageTypes.contains(where: name.hasSuffix) {
+            if !exceptions.covers(path) { found.append(node) }
+            continue
+        }
         for child in node.children { stack.append((child, path.hasSuffix("/") ? path + child.name : path + "/" + child.name)) }
     }
     return found

@@ -168,7 +168,9 @@ struct ResultView: View {
                 }
                 Section(t("Speicher")) {
                     Label(t("Alle Ordner"), systemImage: "folder").tag(Page.folders)
+                    Label(t("Veränderungen"), systemImage: "chart.line.uptrend.xyaxis").tag(Page.changes)
                     Label(t("Doppelte Dateien"), systemImage: "doc.on.doc").tag(Page.duplicates)
+                    Label(t("Nach iCloud auslagern"), systemImage: "icloud.and.arrow.up").tag(Page.cloud)
                     Label(t("Apps entfernen"), systemImage: "xmark.app").tag(Page.apps)
                     Label(t("Schnappschüsse"), systemImage: "clock.arrow.circlepath").tag(Page.snapshots)
                     WatchButton().buttonStyle(.plain)
@@ -190,16 +192,26 @@ struct ResultView: View {
                         }
                     }
                 }
+                Section(t("Einstellungen")) {
+                    Label(t("Warnung bei wenig Platz"), systemImage: "bell").tag(Page.alarm)
+                    Label(t("Ausnahmen"), systemImage: "eye.slash").tag(Page.exceptions)
+                }
             }
             .navigationSplitViewColumnWidth(min: 230, ideal: 260)
-            .safeAreaInset(edge: .bottom) { DiskBar().padding(12) }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(spacing: 0) { Divider(); DiskBar().padding(12) }.background(Color(nsColor: .windowBackgroundColor))
+            }
         } detail: {
             VStack(spacing: 0) {
                 switch model.page ?? .overview {
                 case .overview: OverviewPage()
                 case .category(let category): CategoryPage(category: category)
                 case .folders: FolderPage()
+                case .changes: ChangesPage()
                 case .duplicates: DuplicatesPage()
+                case .cloud: CloudPage()
+                case .alarm: AlarmPage()
+                case .exceptions: ExceptionsPage()
                 case .apps: AppsPage()
                 case .snapshots: SnapshotsPage()
                 }
@@ -239,6 +251,7 @@ struct OverviewPage: View {
                                 text: t("Könntest du noch brauchen")) { model.showList(safe: false) }
                 }
                 if let missing = model.missingSize { MissingCard(missing: missing) }
+                if !model.changeList.isEmpty { ChangeCard() }
                 AdviceCard()
                 if !model.blocked.isEmpty || model.unreadable > 0 { AccessHint() }
                 if model.categories.isEmpty {
@@ -371,6 +384,32 @@ struct MissingCard: View {
     }
 }
 
+/// Kurzer Hinweis, was seit dem letzten Scan am meisten gewachsen ist.
+struct ChangeCard: View {
+    @EnvironmentObject var model: AppModel
+
+    var body: some View {
+        if let old = model.comparedScan, let new = model.currentScan {
+            let delta = new.total - old.total
+            HStack(spacing: 10) {
+                Image(systemName: "chart.line.uptrend.xyaxis").foregroundStyle(.tint)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(delta >= 0 ? t("%1 mehr als am %2", formatted(delta), localDate(old.date, .abbreviated))
+                         : t("%1 weniger als am %2", formatted(-delta), localDate(old.date, .abbreviated))).bold()
+                    if let top = model.changeList.filter({ $0.delta > 0 }).max(by: { $0.delta < $1.delta }) {
+                        Text(t("Am meisten gewachsen: %1 (+%2)", model.shortPath(top.path), formatted(top.delta)))
+                            .font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+                Spacer()
+                Button(t("Veränderungen ansehen")) { model.page = .changes }
+            }
+            .padding(12)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+}
+
 /// Kopiert die ganze Übersicht als fertige Frage für eine KI.
 struct AdviceCard: View {
     @EnvironmentObject var model: AppModel
@@ -481,6 +520,10 @@ struct SuggestionRow: View {
             Spacer()
             Text(formatted(item.size)).monospacedDigit()
             CopyForAIButton(node: item.node, hint: item.hint, showsText: false)
+            Button { model.exclude(item.path) } label: {
+                Image(systemName: "eye.slash").frame(width: 26, height: 26).contentShape(Rectangle())
+            }
+                .buttonStyle(.borderless).accessibilityLabel(t("Nie vorschlagen")).help(t("Nie wieder vorschlagen. Rückgängig geht es unter „Ausnahmen“."))
             Button { model.reveal(item.path) } label: {
                 Image(systemName: "magnifyingglass").frame(width: 26, height: 26).contentShape(Rectangle())
             }
