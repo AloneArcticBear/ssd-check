@@ -7,6 +7,9 @@ import Foundation
 let releasePage = "https://github.com/AloneArcticBear/ssd-check/releases"
 let releaseInfo = "https://api.github.com/repos/AloneArcticBear/ssd-check/releases/latest"
 let appIdentifier = "local.ssd-check"
+/// Fingerabdruck des Zertifikats aus certificate.sh. Nur damit signierte Updates werden installiert,
+/// selbst wenn jemand Fremdes ein Release hochladen könnte.
+let appSigner = "FF308D7C25474B7E4C968F47E63B7974E4FCCE19"
 
 struct Release: Equatable {
     let version: String
@@ -72,7 +75,8 @@ private func run(_ program: String, _ arguments: [String]) throws -> Bool {
 }
 
 /// Prüft das geladene Archiv, entpackt es und tauscht die App aus. Bis zum Austausch bleibt die alte unberührt.
-func installUpdate(_ archive: Data, release: Release, app: URL, identifier: String = appIdentifier) throws {
+func installUpdate(_ archive: Data, release: Release, app: URL, identifier: String = appIdentifier,
+                   signer: String? = appSigner) throws {
     if let reason = reasonNotToReplace(app) { throw TrashProblem(reason) }
     let broken = TrashProblem(t("Die geladene Datei ist beschädigt oder nicht echt. Es wurde nichts geändert."))
     guard SHA256.hash(data: archive).map({ String(format: "%02x", $0) }).joined() == release.sha256 else { throw broken }
@@ -89,6 +93,10 @@ func installUpdate(_ archive: Data, release: Release, app: URL, identifier: Stri
     guard let info = NSDictionary(contentsOf: new.appendingPathComponent("Contents/Info.plist")),
           info["CFBundleIdentifier"] as? String == identifier, info["CFBundleShortVersionString"] as? String == release.version,
           try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", new.path]) else { throw broken }
+    if let signer {
+        let rule = "-R=identifier \"\(identifier)\" and certificate leaf = H\"\(signer)\""
+        guard try run("/usr/bin/codesign", ["--verify", "--strict", rule, new.path]) else { throw broken }
+    }
     if let needed = info["LSMinimumSystemVersion"] as? String {
         let system = ProcessInfo.processInfo.operatingSystemVersion
         if isNewer(needed, than: "\(system.majorVersion).\(system.minorVersion).\(system.patchVersion)") {

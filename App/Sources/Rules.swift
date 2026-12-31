@@ -112,7 +112,7 @@ struct Rules {
         "kerneltasks", "knowledge", "locationaccessstored", "mobilesync", "networkserviceproxy", "privacypreservingmeasurement",
         "quick look", "sesstorage", "stickersd", "syncservices", "tipsd", "transparencyd", "videosubscriptionsd"]
 
-    private static let systemFolders: Set<String> = [
+    static let systemFolders: Set<String> = [
         "System", "Library", "private", "usr", "opt", "Applications", "bin", "sbin", "cores"]
     private static let packages = [".app", ".photoslibrary", ".musiclibrary", ".tvlibrary", ".fcpbundle",
                                    ".logicx", ".band", ".imovielibrary", ".sparsebundle", ".git"]

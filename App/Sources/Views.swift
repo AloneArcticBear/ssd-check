@@ -168,6 +168,9 @@ struct ResultView: View {
                 }
                 Section(t("Speicher")) {
                     Label(t("Alle Ordner"), systemImage: "folder").tag(Page.folders)
+                    Label(t("Doppelte Dateien"), systemImage: "doc.on.doc").tag(Page.duplicates)
+                    Label(t("Apps entfernen"), systemImage: "xmark.app").tag(Page.apps)
+                    Label(t("Schnappschüsse"), systemImage: "clock.arrow.circlepath").tag(Page.snapshots)
                     WatchButton().buttonStyle(.plain)
                     if model.usersNode != nil, !otherUsers(home: model.home).isEmpty {
                         Button { model.scanOtherUsers() } label: { Label(t("Andere Benutzer scannen"), systemImage: "person.2") }
@@ -196,6 +199,9 @@ struct ResultView: View {
                 case .overview: OverviewPage()
                 case .category(let category): CategoryPage(category: category)
                 case .folders: FolderPage()
+                case .duplicates: DuplicatesPage()
+                case .apps: AppsPage()
+                case .snapshots: SnapshotsPage()
                 }
                 Divider()
                 ActionBar()
@@ -211,9 +217,10 @@ struct ResultView: View {
         }
         .quickLookPreview(Binding(get: { model.listing ? nil : model.preview }, set: { if !model.listing { model.preview = $0 } }))
         .sheet(isPresented: $model.listing, onDismiss: { model.listingClosed() }) { ListSheet() }
+        .sheet(item: $model.removal, onDismiss: { model.removalClosed() }) { RemovalSheet(removal: $0) }
         .sheet(item: $model.unlocking) { UnlockSheet(item: $0) }
         .sheet(item: $model.openTrash) { EmptyTrashSheet(trash: $0) }
-        .sheet(isPresented: $model.confirming) {
+        .sheet(isPresented: $model.confirming, onDismiss: { if model.phase != .moving { model.restoreMarks() } }) {
             if !model.askingOwn, let item = model.questions.first { OtherUserQuestion(item: item) } else { ConfirmSheet() }
         }
     }
@@ -354,7 +361,7 @@ struct MissingCard: View {
             .font(.callout)
             Spacer()
             if access {
-                Button(t("Festplattendienstprogramm öffnen")) { model.openDiskUtility() }
+                Button(t("Schnappschüsse ansehen")) { model.page = .snapshots }
             } else {
                 Button(t("Einstellungen öffnen")) { model.openPrivacySettings() }
             }

@@ -11,7 +11,7 @@ final class CancelFlag: @unchecked Sendable {
 }
 
 enum Page: Hashable {
-    case overview, category(Category), folders
+    case overview, category(Category), folders, duplicates, apps, snapshots
 }
 
 @MainActor
@@ -56,6 +56,19 @@ final class AppModel: ObservableObject {
     @Published var unlocking: Suggestion?   // gesperrter Eintrag, für den gerade die Warnungen laufen
     @Published var unlockStep = 1
     var unlocked: [String: String] = [:]    // freigeschalteter Pfad und Grund der Sperre, gilt nur solange angekreuzt
+    @Published var snapshots: [Date]?
+    @Published var duplicates: [DuplicateGroup]?    // nil: noch nicht gesucht
+    @Published var searchingDuplicates = false
+    @Published var duplicateProgress = 0.0
+    var duplicateFlag = CancelFlag()
+    @Published var apps: [InstalledApp] = []
+    @Published var appSearch = ""
+    @Published var loadingRemoval = false
+    @Published var removal: AppRemoval?     // App, deren Dateien gerade zur Auswahl stehen
+    @Published var removalChoice: Set<UUID> = []
+    @Published var removalRuns = false
+    var removalConfirmed = false
+    var parkedMarks: Selection?             // Häkchen, die während "App entfernen" ruhen
     @Published var openTrash: Node?         // Papierkorb eines anderen Benutzers, zum Leeren geöffnet
     @Published var trashChoice: Set<Node.ID> = []
     @Published var confirmingTrash = false
@@ -203,6 +216,9 @@ final class AppModel: ObservableObject {
                     self.blocked = blocked
                     self.marked.clear()
                     self.unlocked = [:]
+                    self.parkedMarks = nil
+                    self.stopDuplicates()
+                    self.duplicates = nil
                     self.page = .overview
                     self.phase = .ready
                     if let other { self.scanOtherUsers(thenOpen: other) }
@@ -302,11 +318,14 @@ final class AppModel: ObservableObject {
                 }
             }
             marked.clear()
+            restoreMarks()
             sortCache = [:]
             showParentIfGone()
             if case .category(let category) = page, self.items(in: category).isEmpty { page = .overview }
+            pruneDuplicates()
             phase = .ready
             updateDisk()
+            if page == .apps { await loadApps() }
             var text = count == 0 ? t("Nichts verschoben.") : t("%1 verschoben (%2).", count, formatted(size)) + "\n"
                 + (others.isEmpty ? t("Der Platz wird erst frei, wenn du den Papierkorb leerst.")
                    : t("Der Platz wird erst frei, wenn jeder Benutzer seinen Papierkorb leert."))

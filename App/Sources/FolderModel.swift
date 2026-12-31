@@ -7,7 +7,7 @@ func localDate(_ date: Date, _ style: Date.FormatStyle.DateStyle) -> String {
 }
 
 enum ViewMode: String, CaseIterable, Identifiable {
-    case icons = "Symbole", list = "Liste", columns = "Spalten", gallery = "Galerie"
+    case icons = "Symbole", list = "Liste", columns = "Spalten", gallery = "Galerie", map = "Bild"
 
     var id: String { rawValue }
     var title: String { t(rawValue) }
@@ -17,6 +17,7 @@ enum ViewMode: String, CaseIterable, Identifiable {
         case .list: return "list.bullet"
         case .columns: return "rectangle.split.3x1"
         case .gallery: return "squares.below.rectangle"
+        case .map: return "rectangle.3.group"
         }
     }
 }
@@ -106,7 +107,7 @@ extension AppModel {
         switch viewMode {
         case .list:
             return false
-        case .icons, .gallery:
+        case .icons, .gallery, .map:
             let step = viewMode == .icons ? iconsPerRow : 1
             let offset = key == left ? -1 : key == right ? 1 : key == up ? -step : step
             let nodes = children(of: folder)

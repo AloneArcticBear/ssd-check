@@ -27,8 +27,8 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleExecutable</key><string>SSD-Check</string>
 <key>CFBundleIconFile</key><string>icon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>1.5</string>
-<key>CFBundleVersion</key><string>7</string>
+<key>CFBundleShortVersionString</key><string>1.6</string>
+<key>CFBundleVersion</key><string>8</string>
 <key>CFBundleDevelopmentRegion</key><string>de</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSApplicationCategoryType</key><string>public.app-category.utilities</string>
@@ -40,7 +40,25 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict></plist>
 PLIST
 plutil -lint -s "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
+
+# Mit eigenem Zertifikat (certificate.sh) behält die App nach Updates ihre Rechte.
+# Ohne geht es auch, dann fragt macOS nach jedem Bauen neu.
+signature="$HOME/Library/Application Support/SSD-Check-Signatur"
+if [ -e "$signature/zertifikat.p12" ]; then
+    keychain="$work/signatur.keychain-db"
+    password="$(cat "$signature/passwort")"
+    security create-keychain -p "$password" "$keychain"
+    security unlock-keychain -p "$password" "$keychain"
+    security import "$signature/zertifikat.p12" -k "$keychain" -P "$password" -T /usr/bin/codesign > /dev/null
+    security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+    identity="$(/usr/bin/openssl x509 -in "$signature/zertifikat.pem" -noout -fingerprint -sha1 | sed 's/.*=//; s/://g')"
+    codesign --force --sign "$identity" --keychain "$keychain" "$app"
+    security delete-keychain "$keychain"
+else
+    echo "Kein eigenes Zertifikat gefunden, signiere ohne."
+    codesign --force --sign - "$app"
+fi
+codesign --verify --strict "$app"
 
 rm -rf "../SSD-Check.app"
 ditto "$app" "../SSD-Check.app"

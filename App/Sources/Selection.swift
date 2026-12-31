@@ -84,3 +84,10 @@ func protectionReason(_ path: String, home: String) -> String? {
     }
     return nil
 }
+
+/// Ordner, die als Ganzes gesperrt sind, in denen man aber einzeln auswählen kann.
+func isContainer(_ path: String, home: String) -> Bool {
+    guard let inHome = relative(path, to: home) else { return path == "/Applications" || relative(home, to: path) != nil }
+    return ["", "Library", "Documents", "Desktop", "Downloads", "Movies", "Music", "Pictures", "Public", "Applications", "Library/Application Support",
+            "Library/Caches", "Library/Logs", "Library/Developer", "Library/Containers"].contains(inHome)
+}

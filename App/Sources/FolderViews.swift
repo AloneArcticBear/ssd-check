@@ -22,6 +22,7 @@ struct FolderPage: View {
                 case .list: FolderListView(folder: folder)
                 case .columns: ColumnsView(folder: folder)
                 case .gallery: GalleryView(folder: folder)
+                case .map: TreemapView(folder: folder)
                 }
             }
             .task(id: folder.id) { await model.loadDetails(of: folder) }

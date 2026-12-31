@@ -472,7 +472,7 @@ func installedVersion(_ app: URL) -> String? { NSDictionary(contentsOf: app.appe
 let oldApp = try makeApp("alt", version: "1.0")
 let (update, updateRelease) = try pack(makeApp("neu", version: "9.1"))
 func refuses(_ data: Data, _ release: Release) -> Bool {
-    do { try installUpdate(data, release: release, app: oldApp); return false } catch { return installedVersion(oldApp) == "1.0" }
+    do { try installUpdate(data, release: release, app: oldApp, signer: nil); return false } catch { return installedVersion(oldApp) == "1.0" }
 }
 check("Update: falsche Prüfsumme", refuses(update + Data([0]), updateRelease))
 let (foreign, foreignRelease) = try pack(makeApp("fremd", version: "9.1", id: "com.example.x"))
@@ -487,8 +487,75 @@ chmod(base + "/alt", 0o500)
 check("Update: Ordner nicht änderbar", refuses(update, updateRelease))
 chmod(base + "/alt", 0o700)
 check("Update: geschützter Ort erkannt", reasonNotToReplace(URL(fileURLWithPath: "/private/var/x/AppTranslocation/y/d/SSD-Check.app")) != nil)
-try installUpdate(update, release: updateRelease, app: oldApp)
+do { try installUpdate(update, release: updateRelease, app: oldApp); check("Update: fremdes Zertifikat", false) } catch {
+    check("Update: fremdes Zertifikat", installedVersion(oldApp) == "1.0")
+}
+try installUpdate(update, release: updateRelease, app: oldApp, signer: nil)
 check("Update installiert", try installedVersion(oldApp) == "9.1" && (try files.contentsOfDirectory(atPath: base + "/alt")) == ["SSD-Check.app"])
+
+// Schnappschüsse
+let shots = parseSnapshots("Snapshots for disk /:\ncom.apple.TimeMachine.2026-12-30-142807.local\ncom.apple.TimeMachine.2026-12-31-002939.local\nanderes.2026.local\n", zone: TimeZone(identifier: "UTC")!)
+check("Schnappschüsse gelesen", shots.map(\.timeIntervalSince1970) == [1_798_676_979, 1_798_640_887])
+check("Schnappschüsse von macOS", localSnapshots() != nil)
+
+// Doppelte Dateien
+let dupes = base + "/kopien"
+func write(_ path: String, _ seed: UInt8, size: Int = 1_500_000, middle: UInt8 = 0) throws {
+    var data = Data(repeating: seed, count: size)
+    data[size / 2] = middle
+    try files.createDirectory(atPath: ((dupes + "/" + path) as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
+    try data.write(to: URL(fileURLWithPath: dupes + "/" + path))
+}
+try write("a/bild.jpg", 1); try write("b/anders benannt.jpg", 1); try write("a/fast gleich.jpg", 1, middle: 9)
+try write("a/klein.txt", 2, size: 5000); try write("b/klein.txt", 2, size: 5000)
+try write("Library/x", 1); try write(".versteckt/x", 1); try write("node_modules/x", 1)
+try write("a/P.app/Contents/x", 3); try write("b/P.app/Contents/x", 3); try write("c/P.app/Contents/x", 3); try write("c/P.app/Contents/y", 4, size: 10)
+clonefile(dupes + "/a/bild.jpg", dupes + "/a/klon.jpg", 0)
+link(dupes + "/a/fast gleich.jpg", dupes + "/a/hardlink.jpg")
+let dupeRoot = try scan(dupes).root    // muss leben, sonst fehlen den Pfaden die oberen Ordner
+let candidates = withExtendedLifetime(dupeRoot) { duplicateCandidates(dupeRoot, home: dupes).map(\.path) }
+check("Kandidaten für Kopien: \(candidates.count)", candidates.count == 7 && candidates.allSatisfy { $0.hasPrefix(dupes) } && !candidates.contains { $0.contains("Library") || $0.contains("versteckt") || $0.contains("node_modules") || $0.contains("Contents") || $0.contains("klein") })
+let copies = findDuplicates(candidates).map { group in (names: Set(group.map { String(candidates[$0.index].dropFirst(dupes.count + 1)) }), separate: separateCopies(group)) }
+check("Kopien gefunden", Set(copies.map(\.names)) == [["a/bild.jpg", "a/klon.jpg", "b/anders benannt.jpg"], ["a/P.app", "b/P.app"]])
+check("Klone teilen sich den Platz", copies.first { $0.names.count == 3 }?.separate == 2 && copies.first { $0.names.count == 2 }?.separate == 2)
+check("Suche abgebrochen", findDuplicates(candidates, isCancelled: { true }).isEmpty)
+
+// Apps samt Dateien
+let mac = base + "/mac"
+for path in ["Library/Application Support/com.foo.bar", "Library/Application Support/Bar", "Library/Application Support/Bar Pro", "Library/Caches/com.foo.bar.helper",
+             "Library/Caches/com.foo.bar.pro", "Library/Caches/com.foo.barista", "Library/Containers/com.foo.bar", "Library/Group Containers/ABC.com.foo.bar",
+             "Library/Saved Application State/com.foo.bar.savedState", "Library/Preferences", "Library/Keychains/com.foo.bar", "Library/Application Support/Dock"] {
+    try files.createDirectory(atPath: mac + "/" + path, withIntermediateDirectories: true)
+}
+try Data().write(to: URL(fileURLWithPath: mac + "/Library/Preferences/com.foo.bar.plist"))
+let bar = InstalledApp(path: "/Applications/Bar.app", name: "Bar", identifier: "com.foo.bar")
+let barPro = InstalledApp(path: "/Applications/Bar Pro.app", name: "Bar Pro", identifier: "com.foo.bar.pro")
+let barFiles = filesOf(bar, home: mac, all: [bar, barPro])
+func short(_ list: [AppFile]) -> Set<String> { Set(list.map { String($0.path.dropFirst(mac.count + 9)) }) }
+check("Dateien einer App: " + short(barFiles).sorted().joined(separator: ", "), short(barFiles.filter(\.sure)) == ["Application Support/com.foo.bar", "Caches/com.foo.bar.helper",
+      "Containers/com.foo.bar", "Group Containers/ABC.com.foo.bar", "Saved Application State/com.foo.bar.savedState", "Preferences/com.foo.bar.plist"]
+      && short(barFiles.filter { !$0.sure }) == ["Application Support/Bar"])
+let twin = InstalledApp(path: "/x/Bar.app", name: "Bar", identifier: "com.foo.bar")
+check("Zweite Kopie der App: nichts eindeutig", !filesOf(bar, home: mac, all: [bar, twin]).contains(where: \.sure))
+check("App von macOS oder ohne Kennung", filesOf(InstalledApp(path: "/x", name: "Dock", identifier: "com.apple.dock"), home: mac, all: []).isEmpty
+      && filesOf(InstalledApp(path: "/x", name: "", identifier: ""), home: mac, all: []).isEmpty)
+try files.createDirectory(atPath: mac + "/Apps/Handy.app/Wrapper/H.app", withIntermediateDirectories: true)
+NSDictionary(dictionary: ["CFBundleIdentifier": "com.foo.handy"]).write(toFile: mac + "/Apps/Handy.app/Wrapper/H.app/Info.plist", atomically: true)
+check("iPhone-App erkannt", removableApps(in: [mac + "/Apps"]).map(\.identifier) == ["com.foo.handy"])
+check("Apps aufgelistet", removableApps(in: ["/Applications"]).allSatisfy { !$0.identifier.hasPrefix("com.apple.") && $0.path.hasSuffix(".app") })
+
+check("Ordner zum Öffnen", ["/", "/Users", "/Users/a", "/Users/a/Library/Caches", "/Applications"].allSatisfy { isContainer($0, home: "/Users/a") }
+      && ["/System", "/Users/b", "/Users/a/.ssh", "/Users/a/Library/Mail"].allSatisfy { !isContainer($0, home: "/Users/a") })
+
+// Speicher als Bild
+let area = CGRect(x: 10, y: 20, width: 600, height: 400)
+let mapSizes: [Double] = [600, 500, 300, 120, 80, 10, 5, 5, 1, 0.5]
+let mapFrames = treemap(mapSizes, in: area)
+let mapTotal = mapSizes.reduce(0, +)
+check("Bild: Flächen stimmen", zip(mapSizes, mapFrames).allSatisfy { abs(Double($1.width * $1.height) - $0 / mapTotal * 240_000) < 0.5 })
+check("Bild: nichts ragt heraus oder überlappt", mapFrames.allSatisfy { area.insetBy(dx: -0.01, dy: -0.01).contains($0) }
+      && mapFrames.indices.allSatisfy { a in mapFrames.indices.allSatisfy { b in a >= b || mapFrames[a].insetBy(dx: 0.01, dy: 0.01).intersection(mapFrames[b].insetBy(dx: 0.01, dy: 0.01)).isEmpty } })
+check("Bild: Sonderfälle", treemap([], in: area).isEmpty && treemap([0], in: area) == [.zero] && treemap([5], in: area) == [area] && treemap([1, 2], in: .zero).count == 2)
 
 // Weg über osascript, hier ohne Admin-Rechte
 let odd = "a 'b' \"c\" $(x) ü\\ \n\u{2028}ende"

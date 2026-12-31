@@ -15,7 +15,10 @@ Die App ist nicht von Apple beglaubigt. Wie du sie trotzdem öffnest, steht im R
 - Ganzen Mac, einzelne Ordner, andere Benutzer oder Laufwerke scannen
 - Zeigt, wie viel belegter Platz im Scan fehlt und woran das liegen kann
 - Vorschläge nach Kategorien, getrennt in „sicher“ und „erst prüfen“: Caches, Entwicklung, App-Daten, alte Installer und mehr
-- Alle Ordner durchsehen, als Symbole, Liste, Spalten oder Galerie wie im Finder
+- Alle Ordner durchsehen, als Symbole, Liste, Spalten oder Galerie wie im Finder, oder als Bild: große Fläche, viel Platz
+- Doppelte Dateien finden, in der Liste bleibt immer eine Kopie stehen
+- Apps samt Einstellungen, Caches und Daten entfernen
+- Lokale Schnappschüsse von Time Machine anzeigen
 - Sortieren nach allen Kriterien des Finders und nach dem rückwärts gelesenen Namen
 - Vorschau mit der Leertaste
 - „Für KI kopieren“: Infos zu einem Ordner kopieren und eine KI fragen, ob man ihn noch braucht
@@ -40,6 +43,9 @@ Tests: `./App/test.sh`
 
 Für vollständige Ergebnisse braucht die App Festplattenvollzugriff
 (Systemeinstellungen → Datenschutz & Sicherheit). Nach jedem neuen Bauen fragt macOS eventuell erneut nach Rechten.
+
+`./App/certificate.sh` legt einmalig ein eigenes Zertifikat an, das auf dem Mac bleibt. Damit gebaute Versionen behalten nach Updates ihre Rechte.
+Die App installiert nur Updates, die mit dem Zertifikat aus `appSigner` in `App/Sources/Updater.swift` signiert sind.
 
 ## Übersetzen
 
